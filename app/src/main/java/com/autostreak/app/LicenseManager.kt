@@ -9,7 +9,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 object LicenseManager {
-    private const val SALT_BASIC = "AUTO_STREAK_COMMERCIAL_2026_BASIC_SALT"
+    private const val SALT_FREE = "AUTO_STREAK_COMMERCIAL_2026_BASIC_SALT"
     private const val SALT_VIP = "AUTO_STREAK_COMMERCIAL_2026_VIP_NOADS_SALT"
     private const val CLOCK_BACKWARD_TOLERANCE_MS = 5 * 60_000L
 
@@ -21,8 +21,8 @@ object LicenseManager {
     }
 
     fun generateBasicKey(deviceId: String): String {
-        val hash = sha256("${deviceId.trim().uppercase()}:$SALT_BASIC").uppercase()
-        return "PRO-${hash.substring(0, 4)}-${hash.substring(4, 8)}-${hash.substring(8, 12)}"
+        val hash = sha256("${deviceId.trim().uppercase()}:$SALT_FREE").uppercase()
+        return "FREE-${hash.substring(0, 4)}-${hash.substring(4, 8)}-${hash.substring(8, 12)}"
     }
 
     fun generateTimedVipKey(deviceId: String, yymmdd: String): String {
@@ -44,7 +44,6 @@ object LicenseManager {
         val expireMillis = verifyTimedVipKey(deviceId, cleanKey)
         if (expireMillis != null) {
             val now = System.currentTimeMillis()
-            // Nếu đang có hạn VIP lớn hơn (ví dụ vừa gia hạn/nạp thêm), giữ mốc lớn nhất
             val currentExpire = SecurePrefs.getVipExpiryMillis(context)
             val finalExpire = maxOf(currentExpire, expireMillis)
 
@@ -55,13 +54,12 @@ object LicenseManager {
             return ActivationResult.VIP_ACTIVATED
         }
 
-        // 2. Key thường (PRO)
+        // 2. Key gói FREE mặc định của thiết bị
         if (cleanKey == generateBasicKey(deviceId)) {
             SecurePrefs.saveLicenseKey(context, cleanKey)
-            // Chỉ hạ tier nếu hiện tại không còn hạn VIP hợp lệ
             if (!isVipNoAds(context)) {
                 SecurePrefs.clearVipExpiry(context)
-                SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_BASIC)
+                SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_FREE)
             }
             return ActivationResult.BASIC_ACTIVATED
         }
@@ -73,7 +71,11 @@ object LicenseManager {
      * Dùng khi webhook/API Supabase trả về mốc hết hạn VIP mới nhất (epoch millis).
      * Hỗ trợ gia hạn cộng dồn: nếu server trả về mốc mới lớn hơn mốc đang lưu sẽ cập nhật lên.
      */
-    fun applyServerVipExpiry(context: Context, serverVipUntilMillis: Long, serverNowMillis: Long = System.currentTimeMillis()) {
+    fun applyServerVipExpiry(
+        context: Context,
+        serverVipUntilMillis: Long,
+        serverNowMillis: Long = System.currentTimeMillis()
+    ) {
         val currentExpire = SecurePrefs.getVipExpiryMillis(context)
         val newExpire = maxOf(currentExpire, serverVipUntilMillis)
 
@@ -84,7 +86,7 @@ object LicenseManager {
             SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_VIP)
         } else if (SecurePrefs.getLicenseTier(context) == SecurePrefs.TIER_VIP) {
             SecurePrefs.clearVipExpiry(context)
-            SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_BASIC)
+            SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_FREE)
         }
     }
 
@@ -97,7 +99,7 @@ object LicenseManager {
 
     fun isActivated(context: Context): Boolean {
         isVipNoAds(context)
-        return SecurePrefs.getLicenseTier(context) != SecurePrefs.TIER_FREE
+        return true
     }
 
     fun isVipNoAds(context: Context): Boolean {
@@ -107,7 +109,7 @@ object LicenseManager {
 
         val expireMillis = SecurePrefs.getVipExpiryMillis(context)
         if (expireMillis <= 0L) {
-            SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_BASIC)
+            SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_FREE)
             return false
         }
 
@@ -119,10 +121,10 @@ object LicenseManager {
             return false
         }
 
-        // Hết hạn VIP -> tự chuyển về TIER_BASIC và bật lại quảng cáo
+        // Hết hạn VIP -> tự chuyển về TIER_FREE và bật lại quảng cáo
         if (now > expireMillis) {
             SecurePrefs.clearVipExpiry(context)
-            SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_BASIC)
+            SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_FREE)
             return false
         }
 
