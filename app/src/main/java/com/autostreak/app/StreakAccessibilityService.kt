@@ -32,7 +32,10 @@ class StreakAccessibilityService : AccessibilityService() {
             """^(\d+\s*(d|w|ngày|tuần|tháng|năm)(\s*trước)?|2[4-9]\s*(h|giờ)(\s*trước)?|\d{1,2}[/-]\d{1,2}([/-]\d{2,4})?)$""",
             RegexOption.IGNORE_CASE
         )
-        private val STREAK_NUMBER_REGEX = Regex("""^\d{1,4}$""")
+        private val STREAK_NUMBER_REGEX = Regex(
+            """^[·•\s]*(\d{1,4})(\s*(ngày|days?))?$""",
+            RegexOption.IGNORE_CASE
+        )
 
         private val INBOX_LABELS = listOf("Hộp thư", "Inbox", "Tin nhắn", "Messages")
         private val SEND_LABELS = listOf("Gửi", "Send")
@@ -81,6 +84,7 @@ class StreakAccessibilityService : AccessibilityService() {
     private val maxInboxSeekAttempts = 6
 
     private var scrollCount = 0
+    private var consecutiveOver24h = 0
     private var lastVisibleNames = emptyList<String>()
     private var currentTargetName: String? = null
     private var stepState = State.IDLE
@@ -172,10 +176,6 @@ class StreakAccessibilityService : AccessibilityService() {
         }
     }
 
-    /**
-     * Thoát khỏi Live / khung chat / màn hình phụ nếu chưa thấy tab Hộp thư,
-     * sau đó bấm Hộp thư 2 lần để cuộn lên đầu trang.
-     */
     private fun ensureOnInboxScreen(
         onReady: () -> Unit,
         onFailed: () -> Unit
@@ -205,10 +205,6 @@ class StreakAccessibilityService : AccessibilityService() {
         }, 650L)
     }
 
-    /**
-     * Quét nhanh danh sách người đang có chuỗi (trong 24h):
-     * Thoát màn kẹt -> Bấm Hộp thư 2 lần lên đầu trang -> Quét tới hết hoặc gặp >24h -> Về app & tắt Trợ năng
-     */
     fun openTikTokAndScan(onFinished: (List<String>) -> Unit) {
         if (isScanning || isRunning) return
         isScanning = true
@@ -268,6 +264,7 @@ class StreakAccessibilityService : AccessibilityService() {
     private fun fastScanStreakNamesUnder24h(maxSwipes: Int): List<String> {
         val streakOnlyNames = linkedSetOf<String>()
         var previousRowSnapshot = emptyList<String>()
+        var over24hStreak = 0
 
         for (step in 0..maxSwipes) {
             val root = rootInActiveWindow ?: break
@@ -280,8 +277,14 @@ class StreakAccessibilityService : AccessibilityService() {
                 currentRowSnapshot.add(name)
 
                 if (isRowOver24Hours(row)) {
-                    hitOver24h = true
-                    break
+                    over24hStreak++
+                    if (over24hStreak >= 3) {
+                        hitOver24h = true
+                        break
+                    }
+                    continue
+                } else {
+                    over24hStreak = 0
                 }
 
                 if (hasStreakBadge(row)) {
@@ -295,8 +298,8 @@ class StreakAccessibilityService : AccessibilityService() {
             }
 
             previousRowSnapshot = currentRowSnapshot
-            swipeUpFast()
-            Thread.sleep(480L)
+            swipeUpSmooth()
+            Thread.sleep(850L)
         }
 
         val finalList = streakOnlyNames.toList()
@@ -455,16 +458,12 @@ class StreakAccessibilityService : AccessibilityService() {
         return true
     }
 
-    /**
-     * Chạy nuôi chuỗi tự động:
-     * Mở TikTok -> Thoát màn kẹt nếu có -> Bấm Hộp thư 2 lần lên đầu trang ->
-     * Rep từng người có chuỗi -> Dừng khi hết hoặc gặp >24h -> Về app & tắt Trợ năng
-     */
     fun startAutoStreak() {
         if (isRunning || isScanning) return
         isRunning = true
         inboxSeekAttempts = 0
         scrollCount = 0
+        consecutiveOver24h = 0
         lastVisibleNames = emptyList()
         stepState = State.SCAN_AND_CLICK
         acquireWakeLock()
@@ -518,8 +517,14 @@ class StreakAccessibilityService : AccessibilityService() {
                     visibleNames.add(name)
 
                     if (isRowOver24Hours(row)) {
-                        hitOver24h = true
-                        break
+                        consecutiveOver24h++
+                        if (consecutiveOver24h >= 3) {
+                            hitOver24h = true
+                            break
+                        }
+                        continue
+                    } else {
+                        consecutiveOver24h = 0
                     }
 
                     if (targetNode != null) continue
@@ -548,8 +553,8 @@ class StreakAccessibilityService : AccessibilityService() {
                 } else {
                     lastVisibleNames = visibleNames
                     scrollCount++
-                    swipeUpFast()
-                    handler.postDelayed({ runNextStep() }, 550L)
+                    swipeUpSmooth()
+                    handler.postDelayed({ runNextStep() }, 950L)
                 }
             }
 
@@ -601,14 +606,21 @@ class StreakAccessibilityService : AccessibilityService() {
 
     private fun hasStreakBadge(node: AccessibilityNodeInfo): Boolean {
         val rid = node.viewIdResourceName.orEmpty()
-        val txt = node.text?.toString()?.trim().orEmpty()
-        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val txt = node.text?.toString()?.replace("\u200e", "")?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.replace("\u200e", "")?.trim().orEmpty()
 
-        if (txt.isNotEmpty() && STREAK_NUMBER_REGEX.matches(txt) && rid != ID_USER_NAME) {
-            val num = txt.toIntOrNull() ?: 0
-            if (num >= 1) return true
+        if (rid != ID_USER_NAME && txt.isNotEmpty()) {
+            val match = STREAK_NUMBER_REGEX.matchEntire(txt)
+            if (match != null) {
+                val num = match.groupValues[1].toIntOrNull() ?: 0
+                if (num >= 1) return true
+            }
         }
-        if (desc.contains("chuỗi", ignoreCase = true) || desc.contains("streak", ignoreCase = true)) {
+        if (desc.contains("chuỗi", ignoreCase = true) ||
+            desc.contains("streak", ignoreCase = true) ||
+            desc.contains("lửa", ignoreCase = true) ||
+            desc.contains("fire", ignoreCase = true)
+        ) {
             return true
         }
 
@@ -692,15 +704,15 @@ class StreakAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun swipeUpFast() {
+    private fun swipeUpSmooth() {
         val metrics = resources.displayMetrics
         val x = metrics.widthPixels / 2f
         val path = Path().apply {
-            moveTo(x, metrics.heightPixels * 0.80f)
-            lineTo(x, metrics.heightPixels * 0.22f)
+            moveTo(x, metrics.heightPixels * 0.76f)
+            lineTo(x, metrics.heightPixels * 0.30f)
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 180))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 280))
             .build()
         dispatchGesture(gesture, null, null)
     }
