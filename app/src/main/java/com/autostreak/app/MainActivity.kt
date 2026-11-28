@@ -1,15 +1,23 @@
 package com.autostreak.app
 
+import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
-import android.net.Uri
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -19,48 +27,109 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.gms.ads.AdListener
+import com.google.android.gms.ads.AdLoader
+import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.AdSize
+import com.google.android.gms.ads.AdView
+import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.ads.MobileAds
+import com.google.android.gms.ads.nativead.NativeAdView
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
 import java.time.Instant
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
     private val supabaseCheckVipUrl =
-        "https://dotgjybrumhlnxlllzer.supabase.co/functions/v1/check-vip"
-    private val bankId = "MB" // Đổi thành mã ngân hàng bạn liên kết trên SePay (VD: MB, VCB, ACB, BIDV...)
-    private val accountNo = "0396589808" // Đổi thành số tài khoản nhận tiền của bạn
+        "https://dotgjybrumhlnxlllizer.supabase.co/functions/v1/check-vip"
+    private val supabaseProfileUrl =
+        "https://dotgjybrumhlnxlllizer.supabase.co/rest/v1/user_profiles?on_conflict=device_id"
+    private val supabaseAnonKey = "YOUR_SUPABASE_ANON_KEY"
+
+    private val bankId = "MB"
+    private val accountNo = "0396589808"
     private val vipAmountVnd = 20000
+
+    // AdMob Test Unit IDs (luôn hiển thị quảng cáo ngay khi test; đổi sang ID thật khi publish)
+    private val bannerAdUnitId = "ca-app-pub-3940256099942544/6300978111"
+    private val nativeAdUnitId = "ca-app-pub-3940256099942544/2247696110"
 
     private lateinit var tvTierBadge: TextView
     private lateinit var tvLicenseStatus: TextView
     private lateinit var tvDeviceId: TextView
     private lateinit var edtLicenseKey: EditText
-    private lateinit var btnCopyDeviceId: Button
     private lateinit var btnActivate: Button
     private lateinit var btnVipUpgrade: Button
+    private lateinit var btnFaqHelp: Button
     private lateinit var btnScanInbox: Button
     private lateinit var btnStartStreak: Button
     private lateinit var tvLogSummary: TextView
+
+    private lateinit var tvFriendCount: TextView
+    private lateinit var btnAddFriend: Button
+    private lateinit var llFriendListContainer: LinearLayout
 
     private lateinit var nativeAdContainer: FrameLayout
     private lateinit var bannerAdContainer: FrameLayout
     private lateinit var bannerDivider: View
 
+    private var deviceId12: String = ""
+    private val pollingHandler = Handler(Looper.getMainLooper())
+    private var isPollingVip = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        MobileAds.initialize(this) {}
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }
+
+        AlarmReceiver.scheduleDaily(this, SecurePrefs.getHour(this), SecurePrefs.getMinute(this))
+        AlarmReceiver.schedulePreMidnightReminder(
+            this,
+            SecurePrefs.getReminderHour(this),
+            SecurePrefs.getReminderMinute(this)
+        )
+
         bindViews()
-        setupActions()
-        refreshLicenseAndAdsState()
-        syncVipFromServer(showToast = false)
+        deviceId12 = computeDeviceId12()
+        tvDeviceId.text = "Mã thiết bị: $deviceId12  (Chạm để sao chép)"
+
+        setupListeners()
+        autoApplyLicenseState()
+        renderFriendList()
+        loadAdsIfNeeded()
+
+        syncUserProfileToSupabase("open_app")
+        syncVipStatusFromSupabase(silent = true)
     }
 
     override fun onResume() {
         super.onResume()
-        refreshLicenseAndAdsState()
-        syncVipFromServer(showToast = false)
+        autoApplyLicenseState()
+        renderFriendList()
+        syncUserProfileToSupabase("resume_app")
+        syncVipStatusFromSupabase(silent = true)
+        if (isAccessibilityEnabled()) {
+            tvLogSummary.text = "Dịch vụ Trợ năng: ĐÃ BẬT. Sẵn sàng quét hộp thư và nuôi chuỗi."
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        stopVipPolling()
     }
 
     private fun bindViews() {
@@ -68,307 +137,616 @@ class MainActivity : AppCompatActivity() {
         tvLicenseStatus = findViewById(R.id.tvLicenseStatus)
         tvDeviceId = findViewById(R.id.tvDeviceId)
         edtLicenseKey = findViewById(R.id.edtLicenseKey)
-        btnCopyDeviceId = findViewById(R.id.btnCopyDeviceId)
         btnActivate = findViewById(R.id.btnActivate)
         btnVipUpgrade = findViewById(R.id.btnVipUpgrade)
+        btnFaqHelp = findViewById(R.id.btnFaqHelp)
         btnScanInbox = findViewById(R.id.btnScanInbox)
         btnStartStreak = findViewById(R.id.btnStartStreak)
         tvLogSummary = findViewById(R.id.tvLogSummary)
+
+        tvFriendCount = findViewById(R.id.tvFriendCount)
+        btnAddFriend = findViewById(R.id.btnAddFriend)
+        llFriendListContainer = findViewById(R.id.llFriendListContainer)
 
         nativeAdContainer = findViewById(R.id.nativeAdContainer)
         bannerAdContainer = findViewById(R.id.bannerAdContainer)
         bannerDivider = findViewById(R.id.bannerDivider)
     }
 
-    private fun setupActions() {
-        val deviceId = LicenseManager.getDeviceId(this)
-        tvDeviceId.text = "Mã thiết bị: $deviceId"
+    private fun computeDeviceId12(): String {
+        val rawId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+            ?: "UNKNOWN_DEVICE"
+        val digest = MessageDigest.getInstance("SHA-256").digest(rawId.toByteArray())
+        return digest.joinToString("") { "%02X".format(it) }.take(12)
+    }
 
-        btnCopyDeviceId.setOnClickListener {
-            copyToClipboard("Device ID", deviceId)
-            Toast.makeText(this, "Đã sao chép mã thiết bị: $deviceId", Toast.LENGTH_SHORT).show()
+    private fun autoApplyLicenseState() {
+        val defaultFreeKey = SecurePrefs.generateFreeKey(deviceId12)
+        val savedKey = SecurePrefs.getLicenseKey(this)
+
+        if (SecurePrefs.isVipActive(this)) {
+            SecurePrefs.setLicenseTier(this, SecurePrefs.TIER_VIP)
+            val displayVipKey = if (savedKey.startsWith("VIP")) savedKey else "VIP-AUTO-$deviceId12"
+            SecurePrefs.saveLicenseKey(this, displayVipKey)
+            edtLicenseKey.setText(displayVipKey)
+
+            val fmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+            val expireStr = fmt.format(Date(SecurePrefs.getVipExpiryMillis(this)))
+            tvTierBadge.text = "VIP"
+            tvTierBadge.setTextColor(Color.parseColor("#FBBF24"))
+            tvLicenseStatus.text = "Gói VIP (Không quảng cáo) • Hạn đến: $expireStr"
+        } else {
+            if (SecurePrefs.getVipExpiryMillis(this) > 0L) {
+                SecurePrefs.clearVipExpiry(this)
+            }
+            SecurePrefs.setLicenseTier(this, SecurePrefs.TIER_FREE)
+            SecurePrefs.saveLicenseKey(this, defaultFreeKey)
+            edtLicenseKey.setText(defaultFreeKey)
+
+            tvTierBadge.text = "FREE"
+            tvTierBadge.setTextColor(Color.parseColor("#38BDF8"))
+            tvLicenseStatus.text = "Gói FREE (Tự động kích hoạt • Có quảng cáo)"
+        }
+    }
+
+    private fun setupListeners() {
+        tvDeviceId.setOnClickListener {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("AutoStreak_Device_ID", deviceId12))
+            Toast.makeText(
+                this,
+                "Đã sao chép Mã thiết bị: $deviceId12",
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
         btnActivate.setOnClickListener {
-            val rawKey = edtLicenseKey.text?.toString().orEmpty().trim()
-            if (rawKey.isEmpty()) {
-                Toast.makeText(this, "Vui lòng nhập mã kích hoạt PRO hoặc VIP.", Toast.LENGTH_SHORT).show()
+            val inputKey = edtLicenseKey.text.toString().trim().uppercase()
+            val defaultFreeKey = SecurePrefs.generateFreeKey(deviceId12)
+
+            if (inputKey.isEmpty() || inputKey == defaultFreeKey) {
+                SecurePrefs.clearVipExpiry(this)
+                autoApplyLicenseState()
+                loadAdsIfNeeded()
+                syncUserProfileToSupabase("auto_fill")
+                Toast.makeText(this, "Đã tự điền Key gói FREE của thiết bị.", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
 
-            when (LicenseManager.verifyAndActivate(this, rawKey)) {
-                LicenseManager.ActivationResult.VIP_ACTIVATED -> {
-                    edtLicenseKey.text?.clear()
-                    refreshLicenseAndAdsState()
-                    Toast.makeText(
-                        this,
-                        "Đã kích hoạt VIP NO-ADS! Toàn bộ quảng cáo đã được tắt.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-
-                LicenseManager.ActivationResult.BASIC_ACTIVATED -> {
-                    edtLicenseKey.text?.clear()
-                    AdManager.showInterstitial(this) {
-                        refreshLicenseAndAdsState()
-                        Toast.makeText(
-                            this,
-                            "Đã kích hoạt gói tiêu chuẩn thành công!",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
-
-                LicenseManager.ActivationResult.INVALID -> {
-                    Toast.makeText(
-                        this,
-                        "Mã kích hoạt không hợp lệ cho thiết bị $deviceId.",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            val vipExpireMillis = SecurePrefs.parseAndVerifyVipKey(deviceId12, inputKey)
+            if (vipExpireMillis > System.currentTimeMillis()) {
+                SecurePrefs.setVipExpiryMillis(this, vipExpireMillis)
+                SecurePrefs.saveLicenseKey(this, inputKey)
+                autoApplyLicenseState()
+                loadAdsIfNeeded()
+                syncUserProfileToSupabase("auto_fill")
+                Toast.makeText(this, "Kích hoạt gói VIP 30 ngày thành công!", Toast.LENGTH_LONG).show()
+            } else if (vipExpireMillis > 0L) {
+                SecurePrefs.clearVipExpiry(this)
+                autoApplyLicenseState()
+                loadAdsIfNeeded()
+                syncUserProfileToSupabase("auto_fill")
+                Toast.makeText(this, "Key VIP đã hết hạn! App đã tự chuyển về gói FREE.", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(
+                    this,
+                    "Key không hợp lệ hoặc không khớp thiết bị $deviceId12",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
 
         btnVipUpgrade.setOnClickListener {
-            showVipDialog(deviceId)
+            showVietQrUpgradeDialog()
+        }
+
+        btnFaqHelp.setOnClickListener {
+            showFaqDialog()
         }
 
         btnScanInbox.setOnClickListener {
-            if (!LicenseManager.isActivated(this)) {
-                Toast.makeText(this, "Vui lòng kích hoạt bản quyền trước khi quét.", Toast.LENGTH_SHORT).show()
+            if (!isAccessibilityEnabled()) {
+                showAccessibilityGuideDialog()
                 return@setOnClickListener
             }
-            val service = StreakAccessibilityService.instance
-            if (service == null) {
-                tvLogSummary.text = "Chưa bật Accessibility Service cho AUTO STREAK."
-                Toast.makeText(this, "Hãy bật quyền Accessibility Service trong Cài đặt.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            tvLogSummary.text = "Đang mở TikTok để quét danh sách..."
-            service.openTikTokAndScan { names ->
-                runOnUiThread {
-                    tvLogSummary.text = if (names.isEmpty()) {
-                        "Quét xong: chưa tìm thấy tên phù hợp trên màn hình hiện tại."
-                    } else {
-                        "Quét xong: tìm thấy ${names.size} mục."
-                    }
-                    AdManager.showInterstitial(this) {}
-                }
-            }
+            val friends = SecurePrefs.getStreakFriends(this)
+            tvLogSummary.text = "Mở TikTok để quét hộp thư (${friends.size} người trong danh sách)..."
+            openTikTokApp()
         }
 
         btnStartStreak.setOnClickListener {
-            if (!LicenseManager.isActivated(this)) {
-                Toast.makeText(this, "Vui lòng kích hoạt bản quyền trước khi chạy.", Toast.LENGTH_SHORT).show()
+            if (!isAccessibilityEnabled()) {
+                showAccessibilityGuideDialog()
                 return@setOnClickListener
             }
-            val service = StreakAccessibilityService.instance
-            if (service == null) {
-                tvLogSummary.text = "Chưa bật Accessibility Service cho AUTO STREAK."
-                Toast.makeText(this, "Hãy bật quyền Accessibility Service trong Cài đặt.", Toast.LENGTH_SHORT).show()
+            val friends = SecurePrefs.getStreakFriends(this)
+            if (friends.isEmpty()) {
+                Toast.makeText(this, "Danh sách trống! Hãy thêm ít nhất 1 người để nuôi chuỗi.", Toast.LENGTH_SHORT).show()
+                showAddOrEditFriendDialog(editIndex = null, currentName = "")
                 return@setOnClickListener
             }
-            tvLogSummary.text = "Đang khởi chạy luồng tự giữ chuỗi trên TikTok..."
-            service.startAutoStreak()
+            tvLogSummary.text = "Đang chạy nuôi chuỗi cho ${friends.size} người: ${friends.joinToString(", ")}"
+            syncUserProfileToSupabase("streak_run")
+            openTikTokApp()
+        }
+
+        btnAddFriend.setOnClickListener {
+            showAddOrEditFriendDialog(editIndex = null, currentName = "")
         }
     }
 
-    private fun showVipDialog(deviceId: String) {
-        val isVip = LicenseManager.isVipNoAds(this)
-        val remainDays = LicenseManager.getVipRemainingDays(this)
-        val prefillText = "Mua VIP Auto Streak - Mã thiết bị: $deviceId"
-
-        val statusText = if (isVip) {
-            "Đang dùng VIP NO-ADS (còn khoảng $remainDays ngày).\n" +
-                "Quét mã QR bên dưới để gia hạn cộng dồn thêm ngày:"
-        } else {
-            "Gói VIP NO-ADS (20.000đ / 30 ngày):\n" +
-                "• Tắt 100% quảng cáo trên ứng dụng\n" +
-                "• Tự động kích hoạt & gia hạn cộng dồn ngày"
-        }
+    private fun showVietQrUpgradeDialog() {
+        val transferContent = "VIP $deviceId12"
+        val encodedContent = URLEncoder.encode(transferContent, "UTF-8")
+        val qrUrl = "https://img.vietqr.io/image/$bankId-$accountNo-compact2.png?amount=$vipAmountVnd&addInfo=$encodedContent"
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 32, 48, 16)
             gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(36, 24, 36, 12)
+        }
+
+        val ivQr = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(620, 620)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+
+        val tvStatus = TextView(this).apply {
+            text = "Đang tải mã QR tự động điền tiền & nội dung..."
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 12)
         }
 
         val tvInfo = TextView(this).apply {
-            text = "$statusText\n\nNội dung CK: VIP $deviceId\n" +
-                "Mã thiết bị: $deviceId\n" +
-                "(Lưu ý: Tắt tạm Trợ năng nếu app Ngân hàng chặn đăng nhập)"
-            textSize = 14f
-        }
-        container.addView(tvInfo)
+            text = """
+                Quét mã QR bằng app Ngân hàng (đã điền sẵn):
+                • Ngân hàng: $bankId - STK: $accountNo
+                • Số tiền: 20.000đ (Gói VIP 30 ngày - Tắt quảng cáo)
+                • Nội dung CK: $transferContent
 
-        val ivQr = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(600, 600).apply {
-                topMargin = 20
-                bottomMargin = 16
-            }
+                Hệ thống tự động kiểm tra mỗi 5 giây sau khi bạn chuyển khoản.
+            """.trimIndent()
+            textSize = 13f
         }
+
         container.addView(ivQr)
-
-        val btnOpenAccessibility = Button(this).apply {
-            text = "Mở Cài đặt Trợ năng"
-            setOnClickListener {
-                try {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                } catch (_: Exception) {
-                    Toast.makeText(this@MainActivity, "Không mở được Cài đặt Trợ năng.", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        container.addView(btnOpenAccessibility)
-
-        val addInfoEncoded = Uri.encode("VIP $deviceId")
-        val qrUrl =
-            "https://img.vietqr.io/image/$bankId-$accountNo-compact2.png?amount=$vipAmountVnd&addInfo=$addInfoEncoded"
+        container.addView(tvStatus)
+        container.addView(tvInfo)
 
         Thread {
             try {
-                URL(qrUrl).openStream().use { stream ->
-                    val bitmap = BitmapFactory.decodeStream(stream)
-                    if (bitmap != null) {
-                        runOnUiThread { ivQr.setImageBitmap(bitmap) }
+                val conn = URL(qrUrl).openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                val bmp = BitmapFactory.decodeStream(conn.inputStream)
+                runOnUiThread {
+                    if (bmp != null) {
+                        ivQr.setImageBitmap(bmp)
+                        tvStatus.text = "Quét mã QR bên trên (Không cần sửa nội dung)"
+                    } else {
+                        tvStatus.text = "Không tải được ảnh QR, hãy chuyển khoản theo thông tin bên dưới."
                     }
                 }
             } catch (_: Exception) {
+                runOnUiThread {
+                    tvStatus.text = "Lỗi tải ảnh QR, hãy chuyển khoản thủ công theo thông tin bên dưới."
+                }
             }
         }.start()
 
-        AlertDialog.Builder(this)
-            .setTitle(if (isVip) "Gia hạn VIP tự động" else "Nâng cấp VIP tự động")
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Nâng cấp VIP tự động (20.000đ / 30 ngày)")
             .setView(container)
-            .setPositiveButton("Đã CK / Kiểm tra") { _, _ ->
-                syncVipFromServer(showToast = true)
+            .setPositiveButton("Kiểm tra ngay") { _, _ ->
+                syncVipStatusFromSupabase(silent = false)
             }
-            .setNeutralButton("Copy nội dung CK") { _, _ ->
-                copyToClipboard("Transfer Content", "VIP $deviceId")
-                Toast.makeText(this, "Đã copy nội dung CK: VIP $deviceId", Toast.LENGTH_SHORT).show()
+            .setNeutralButton("Chép Mã thiết bị") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("AutoStreak_Device_ID", deviceId12))
+                Toast.makeText(this, "Đã sao chép Mã thiết bị: $deviceId12", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Liên hệ hỗ trợ") { _, _ ->
-                AlertDialog.Builder(this)
-                    .setTitle("Liên hệ hỗ trợ / Cấp Key")
-                    .setMessage(prefillText)
-                    .setPositiveButton("Nhắn Telegram") { _, _ ->
-                        copyToClipboard("Device ID", deviceId)
-                        val encoded = Uri.encode(prefillText)
-                        openExternalUrl("https://t.me/phatdt204?text=$encoded")
-                    }
-                    .setNeutralButton("Nhắn Zalo") { _, _ ->
-                        copyToClipboard("Device ID", deviceId)
+            .setNegativeButton("Đóng") { _, _ ->
+                stopVipPolling()
+            }
+            .setOnDismissListener {
+                stopVipPolling()
+            }
+            .create()
+
+        dialog.show()
+        startVipPolling(dialog)
+    }
+
+    private fun startVipPolling(dialog: AlertDialog) {
+        isPollingVip = true
+        val runnable = object : Runnable {
+            override fun run() {
+                if (!isPollingVip || !dialog.isShowing) return
+                syncVipStatusFromSupabase(silent = true) { activated ->
+                    if (activated && dialog.isShowing) {
+                        stopVipPolling()
+                        dialog.dismiss()
                         Toast.makeText(
-                            this,
-                            "Đã copy sẵn mã $deviceId, hãy dán vào khung chat Zalo!",
+                            this@MainActivity,
+                            "Đã nhận thanh toán! Tự động kích hoạt VIP 30 ngày thành công!",
                             Toast.LENGTH_LONG
                         ).show()
-                        openExternalUrl("https://zalo.me/0396589808")
                     }
-                    .setNegativeButton("Đóng", null)
-                    .show()
+                }
+                pollingHandler.postDelayed(this, 5000L)
             }
+        }
+        pollingHandler.postDelayed(runnable, 5000L)
+    }
+
+    private fun stopVipPolling() {
+        isPollingVip = false
+        pollingHandler.removeCallbacksAndMessages(null)
+    }
+
+    private fun showFaqDialog() {
+        val faqText = """
+            1. Tôi quên Key VIP hoặc Key FREE thì phải làm sao?
+            -> Bạn KHÔNG cần nhớ key. App tự động nhận diện thiết bị và tự điền sẵn Key FREE hoặc Key VIP ngay khi mở app.
+
+            2. Khi hết hạn VIP 30 ngày thì app hoạt động thế nào?
+            -> Khi hết hạn 30 ngày, app tự động chuyển về gói FREE (vẫn nuôi chuỗi bình thường, chỉ bật lại quảng cáo).
+
+            3. Chuyển khoản xong bao lâu thì lên VIP?
+            -> Hệ thống tự động duyệt sau 5–15 giây và tự mở khóa VIP. Nếu cần hỗ trợ thủ công, hãy chạm vào dòng "Mã thiết bị: $deviceId12" để sao chép và gửi hỗ trợ.
+
+            4. Gỡ app cài lại có mất gói VIP không?
+            -> Không mất. Gói VIP được lưu theo Mã thiết bị trên máy chủ, cài lại app sẽ tự động khôi phục VIP.
+        """.trimIndent()
+
+        AlertDialog.Builder(this)
+            .setTitle("Câu hỏi thường gặp & Hỗ trợ")
+            .setMessage(faqText)
+            .setPositiveButton("Chép Mã thiết bị ($deviceId12)") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("AutoStreak_Device_ID", deviceId12))
+                Toast.makeText(this, "Đã sao chép Mã thiết bị: $deviceId12", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Đóng", null)
             .show()
     }
 
-    private fun syncVipFromServer(showToast: Boolean) {
+    private fun isAccessibilityEnabled(): Boolean {
+        val am = getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        val enabledServices = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+        for (service in enabledServices) {
+            if (service.resolveInfo.serviceInfo.packageName == packageName) return true
+        }
+        val settingValue = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val splitter = TextUtils.SimpleStringSplitter(':')
+        splitter.setString(settingValue)
+        while (splitter.hasNext()) {
+            if (splitter.next().startsWith("$packageName/", ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    private fun showAccessibilityGuideDialog() {
+        val message = """
+            Ứng dụng cần quyền Trợ năng (Accessibility) để tự động gửi tin nhắn giữ chuỗi trên TikTok.
+
+            Các bước bật nhanh:
+            1. Bấm "Mở Cài đặt Trợ năng" bên dưới.
+            2. Chọn "Ứng dụng đã tải xuống" (hoặc "Dịch vụ đã cài đặt") -> chọn "AutoStreak".
+            3. Gạt công tắc BẬT và chọn "Cho phép".
+
+            * Lưu ý trên Android 13/14: Nếu nút gạt bị mờ/khóa, hãy vào Cài đặt -> Ứng dụng -> AutoStreak -> bấm dấu 3 chấm góc trên -> chọn "Cho phép cài đặt bị hạn chế" rồi quay lại bật Trợ năng.
+        """.trimIndent()
+
+        AlertDialog.Builder(this)
+            .setTitle("Hướng dẫn bật Trợ năng")
+            .setMessage(message)
+            .setPositiveButton("Mở Cài đặt Trợ năng") { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_SETTINGS))
+                }
+            }
+            .setNegativeButton("Để sau", null)
+            .show()
+    }
+
+    private fun renderFriendList() {
+        val friends = SecurePrefs.getStreakFriends(this)
+        tvFriendCount.text = "Danh sách nuôi chuỗi (${friends.size})"
+        llFriendListContainer.removeAllViews()
+
+        if (friends.isEmpty()) {
+            val emptyTv = TextView(this).apply {
+                text = "Chưa có ai trong danh sách. Bấm '+ Thêm người' ở góc phải để thêm."
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 13f
+                setPadding(8, 16, 8, 16)
+            }
+            llFriendListContainer.addView(emptyTv)
+            return
+        }
+
+        friends.forEachIndexed { index, friendName ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(Color.parseColor("#0F172A"))
+                setPadding(24, 14, 16, 14)
+                val params = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                params.bottomMargin = 12
+                layoutParams = params
+            }
+
+            val tvName = TextView(this).apply {
+                text = "${index + 1}. $friendName"
+                setTextColor(Color.parseColor("#F8FAFC"))
+                textSize = 14f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            val btnEdit = Button(this).apply {
+                text = "Sửa"
+                textSize = 12f
+                isAllCaps = false
+                setOnClickListener {
+                    showAddOrEditFriendDialog(editIndex = index, currentName = friendName)
+                }
+            }
+
+            val btnDelete = Button(this).apply {
+                text = "Xóa"
+                textSize = 12f
+                isAllCaps = false
+                setTextColor(Color.parseColor("#FCA5A5"))
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Xóa khỏi danh sách?")
+                        .setMessage("Bạn có chắc muốn xóa \"$friendName\"?")
+                        .setPositiveButton("Xóa") { _, _ ->
+                            SecurePrefs.deleteStreakFriend(this@MainActivity, index)
+                            renderFriendList()
+                            syncUserProfileToSupabase("friends_updated")
+                            Toast.makeText(this@MainActivity, "Đã xóa $friendName", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("Hủy", null)
+                        .show()
+                }
+            }
+
+            row.addView(tvName)
+            row.addView(btnEdit)
+            row.addView(btnDelete)
+            llFriendListContainer.addView(row)
+        }
+    }
+
+    private fun showAddOrEditFriendDialog(editIndex: Int?, currentName: String) {
+        val isEdit = editIndex != null
+        val input = EditText(this).apply {
+            hint = if (isEdit) "Nhập tên mới" else "Nhập tên TikTok (có thể nhập nhiều dòng)"
+            setText(currentName)
+            setSelection(currentName.length)
+            setPadding(32, 24, 32, 24)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(if (isEdit) "Sửa tên người nuôi chuỗi" else "Thêm người nuôi chuỗi")
+            .setView(input)
+            .setPositiveButton("Lưu") { _, _ ->
+                val text = input.text.toString()
+                if (isEdit && editIndex != null) {
+                    if (SecurePrefs.updateStreakFriend(this, editIndex, text)) {
+                        renderFriendList()
+                        syncUserProfileToSupabase("friends_updated")
+                        Toast.makeText(this, "Đã cập nhật tên!", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this, "Tên không hợp lệ!", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                    var addedCount = 0
+                    for (line in lines) {
+                        if (SecurePrefs.addStreakFriend(this, line)) addedCount++
+                    }
+                    renderFriendList()
+                    syncUserProfileToSupabase("friends_updated")
+                    Toast.makeText(this, "Đã thêm $addedCount người vào danh sách", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
+
+    private fun loadAdsIfNeeded() {
+        if (SecurePrefs.isVipActive(this)) {
+            nativeAdContainer.visibility = View.GONE
+            bannerAdContainer.visibility = View.GONE
+            bannerDivider.visibility = View.GONE
+            return
+        }
+
+        nativeAdContainer.visibility = View.VISIBLE
+        bannerAdContainer.visibility = View.VISIBLE
+        bannerDivider.visibility = View.VISIBLE
+
+        bannerAdContainer.removeAllViews()
+        val adView = AdView(this).apply {
+            adUnitId = bannerAdUnitId
+            setAdSize(AdSize.BANNER)
+        }
+        bannerAdContainer.addView(adView)
+        adView.adListener = object : AdListener() {
+            override fun onAdFailedToLoad(error: LoadAdError) {
+                tvLogSummary.text = "Banner Ad: ${error.message}"
+            }
+        }
+        adView.loadAd(AdRequest.Builder().build())
+
+        val adLoader = AdLoader.Builder(this, nativeAdUnitId)
+            .forNativeAd { nativeAd ->
+                if (isDestroyed) {
+                    nativeAd.destroy()
+                    return@forNativeAd
+                }
+                val adViewLayout = layoutInflater.inflate(
+                    R.layout.layout_native_ad_luxury,
+                    nativeAdContainer,
+                    false
+                ) as NativeAdView
+                populateNativeAdView(nativeAd, adViewLayout)
+                nativeAdContainer.removeAllViews()
+                nativeAdContainer.addView(adViewLayout)
+            }
+            .build()
+        adLoader.loadAd(AdRequest.Builder().build())
+    }
+
+    private fun populateNativeAdView(
+        nativeAd: com.google.android.gms.ads.nativead.NativeAd,
+        adView: NativeAdView
+    ) {
+        val headlineView = adView.findViewById<TextView>(R.id.ad_headline)
+        val bodyView = adView.findViewById<TextView>(R.id.ad_body)
+        val ctaView = adView.findViewById<Button>(R.id.ad_call_to_action)
+
+        headlineView?.text = nativeAd.headline
+        adView.headlineView = headlineView
+
+        bodyView?.text = nativeAd.body ?: ""
+        adView.bodyView = bodyView
+
+        ctaView?.text = nativeAd.callToAction ?: "Xem ngay"
+        adView.callToActionView = ctaView
+
+        adView.setNativeAd(nativeAd)
+    }
+
+    private fun syncVipStatusFromSupabase(silent: Boolean, onResult: ((Boolean) -> Unit)? = null) {
         Thread {
             try {
-                val deviceId = LicenseManager.getDeviceId(this)
-                val conn = URL("$supabaseCheckVipUrl?device_id=$deviceId").openConnection() as HttpURLConnection
-                conn.connectTimeout = 8000
-                conn.readTimeout = 8000
-                if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    val json = JSONObject(body)
-                    val vipUntilRaw = json.optString("vip_until", "")
-                    val serverNowRaw = json.optString("server_now", "")
+                val url = URL("$supabaseCheckVipUrl?device_id=$deviceId12")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                val code = conn.responseCode
+                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()?.readText().orEmpty()
+                val json = JSONObject(body)
+                val isVip = json.optBoolean("is_vip", false)
+                val vipUntilMillis = json.optLong("vip_until_ms", 0L)
 
-                    if (vipUntilRaw.isNotBlank() && vipUntilRaw != "null") {
-                        val untilMs = Instant.parse(vipUntilRaw).toEpochMilli()
-                        val nowMs = if (serverNowRaw.isNotBlank() && serverNowRaw != "null") {
-                            Instant.parse(serverNowRaw).toEpochMilli()
-                        } else {
-                            System.currentTimeMillis()
+                runOnUiThread {
+                    if (isVip && vipUntilMillis > System.currentTimeMillis()) {
+                        SecurePrefs.setVipExpiryMillis(this, vipUntilMillis)
+                        autoApplyLicenseState()
+                        loadAdsIfNeeded()
+                        syncUserProfileToSupabase("auto_fill")
+                        onResult?.invoke(true)
+                        if (!silent) {
+                            Toast.makeText(this, "Đã đồng bộ gói VIP thành công!", Toast.LENGTH_SHORT).show()
                         }
-                        LicenseManager.applyServerVipExpiry(this, untilMs, nowMs)
+                    } else {
+                        if (SecurePrefs.isVipActive(this) && vipUntilMillis <= System.currentTimeMillis()) {
+                            SecurePrefs.clearVipExpiry(this)
+                            autoApplyLicenseState()
+                            loadAdsIfNeeded()
+                            syncUserProfileToSupabase("auto_fill")
+                        }
+                        onResult?.invoke(false)
+                        if (!silent) {
+                            Toast.makeText(
+                                this,
+                                "Chưa ghi nhận giao dịch VIP cho mã $deviceId12. Vui lòng đợi 5-10s sau khi chuyển khoản.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 }
-                conn.disconnect()
-            } catch (_: Exception) {
-            } finally {
-                val activeVip = LicenseManager.isVipNoAds(this)
+            } catch (e: Exception) {
                 runOnUiThread {
-                    refreshLicenseAndAdsState()
-                    if (showToast) {
-                        if (activeVip) {
-                            val days = LicenseManager.getVipRemainingDays(this)
-                            Toast.makeText(
-                                this,
-                                "Đã kích hoạt/gia hạn VIP! Còn khoảng $days ngày.",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        } else {
-                            Toast.makeText(
-                                this,
-                                "Chưa ghi nhận giao dịch mới. Hãy đợi vài giây rồi bấm kiểm tra lại!",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
+                    onResult?.invoke(false)
+                    if (!silent) {
+                        Toast.makeText(this, "Lỗi kết nối máy chủ: ${e.message}", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
         }.start()
     }
 
-    private fun openExternalUrl(url: String) {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (_: Exception) {
-            Toast.makeText(this, "Không tìm thấy ứng dụng phù hợp trên máy.", Toast.LENGTH_SHORT).show()
-        }
-    }
+    private fun syncUserProfileToSupabase(eventType: String) {
+        if (deviceId12.isBlank() || supabaseAnonKey == "YOUR_SUPABASE_ANON_KEY") return
 
-    private fun refreshLicenseAndAdsState() {
-        val isVip = LicenseManager.isVipNoAds(this)
-        val isActivated = LicenseManager.isActivated(this)
-
-        if (isVip) {
-            val remainDays = LicenseManager.getVipRemainingDays(this)
-            tvTierBadge.text = "VIP NO-ADS"
-            tvLicenseStatus.text = "TRẠNG THÁI: VIP PRO (CÒN ~$remainDays NGÀY - ĐÃ TẮT QC)"
-            btnVipUpgrade.text = "GIA HẠN VIP"
-
-            AdManager.destroyAllAds()
-            bannerAdContainer.removeAllViews()
-            bannerAdContainer.visibility = View.GONE
-            bannerDivider.visibility = View.GONE
-            nativeAdContainer.removeAllViews()
-            nativeAdContainer.visibility = View.GONE
+        val isoNow = Instant.now().toString()
+        val tierName = if (SecurePrefs.isVipActive(this)) "VIP" else "FREE"
+        val activeKey = SecurePrefs.getLicenseKey(this)
+        val friendsCount = SecurePrefs.getStreakFriends(this).size
+        val vipUntilMillis = SecurePrefs.getVipExpiryMillis(this)
+        val vipUntilIso = if (vipUntilMillis > 0L) {
+            Instant.ofEpochMilli(vipUntilMillis).toString()
         } else {
-            tvTierBadge.text = if (isActivated) "PRO + ADS" else "FREE + ADS"
-            tvLicenseStatus.text = if (isActivated) {
-                "TRẠNG THÁI: ĐÃ KÍCH HOẠT GÓI TIÊU CHUẨN"
-            } else {
-                "TRẠNG THÁI: CHƯA KÍCH HOẠT"
+            null
+        }
+
+        val payload = JSONObject().apply {
+            put("device_id", deviceId12)
+            put("current_tier", tierName)
+            put("active_key", activeKey)
+            put("last_opened_at", isoNow)
+            put("friends_count", friendsCount)
+            if (eventType == "auto_fill" || eventType == "open_app") {
+                put("auto_filled_at", isoNow)
             }
-            btnVipUpgrade.text = "MUA VIP TẮT QC"
-
-            bannerDivider.visibility = View.VISIBLE
-            AdManager.bindAdaptiveBanner(this, bannerAdContainer)
-            AdManager.bindNativeAd(this, nativeAdContainer)
+            if (eventType == "streak_run") {
+                put("last_streak_run_at", isoNow)
+            }
+            if (vipUntilIso != null) {
+                put("vip_until", vipUntilIso)
+            } else if (eventType == "auto_fill") {
+                put("vip_until", JSONObject.NULL)
+            }
         }
+
+        Thread {
+            try {
+                val url = URL(supabaseProfileUrl)
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("apikey", supabaseAnonKey)
+                    setRequestProperty("Authorization", "Bearer $supabaseAnonKey")
+                    setRequestProperty("Prefer", "resolution=merge-duplicates,return=minimal")
+                }
+                conn.outputStream.use { os ->
+                    os.write(payload.toString().toByteArray(Charsets.UTF_8))
+                }
+                conn.responseCode
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+        }.start()
     }
 
-    private fun copyToClipboard(label: String, value: String) {
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
-    }
-
-    override fun onDestroy() {
-        if (isFinishing) {
-            AdManager.destroyAllAds()
+    private fun openTikTokApp() {
+        val launchIntent = packageManager.getLaunchIntentForPackage("com.ss.android.ugc.trill")
+            ?: packageManager.getLaunchIntentForPackage("com.zhiliaoapp.musically")
+        if (launchIntent != null) {
+            startActivity(launchIntent)
+        } else {
+            Toast.makeText(this, "Không tìm thấy ứng dụng TikTok trên máy!", Toast.LENGTH_SHORT).show()
         }
-        super.onDestroy()
     }
 }
