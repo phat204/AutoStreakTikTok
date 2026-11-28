@@ -207,12 +207,25 @@ class MainActivity : AppCompatActivity() {
                 showAccessibilityGuideDialog()
                 return@setOnClickListener
             }
-            if (!openTikTokApp()) return@setOnClickListener
+            val service = StreakAccessibilityService.instance
+            if (service == null) {
+                Toast.makeText(
+                    this,
+                    "Dịch vụ Trợ năng chưa sẵn sàng, hãy tắt/bật lại Trợ năng cho AutoStreak.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setOnClickListener
+            }
 
             tvLogSummary.text = "Đang mở TikTok, tự chuyển sang Hộp thư và lấy danh sách..."
-            mainHandler.postDelayed({
-                StreakAccessibilityService.instance?.requestScanInbox()
-            }, 2200L)
+            service.openTikTokAndScan { _ ->
+                runOnUiThread {
+                    renderFriendList()
+                    syncUserProfileToSupabase("friends_updated")
+                    val count = SecurePrefs.getStreakFriends(this).size
+                    tvLogSummary.text = "Đã quét xong hộp thư! Hiện có $count người trong danh sách."
+                }
+            }
         }
 
         // Mở TikTok -> Tự bấm sang tab Hộp thư -> Chạy rep chuỗi cho danh sách
@@ -226,15 +239,21 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Danh sách trống! Bấm 'Quét hộp thư' hoặc '+ Thêm người' trước.", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            if (!openTikTokApp()) return@setOnClickListener
+            val service = StreakAccessibilityService.instance
+            if (service == null) {
+                Toast.makeText(
+                    this,
+                    "Dịch vụ Trợ năng chưa sẵn sàng, hãy tắt/bật lại Trợ năng cho AutoStreak.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setOnClickListener
+            }
 
             tvLogSummary.text = "Đang mở TikTok và chạy chuỗi cho ${friends.size} người..."
             syncUserProfileToSupabase("streak_run")
-            mainHandler.postDelayed({
-                StreakAccessibilityService.instance?.requestRunStreak()
-            }, 2200L)
+            service.startAutoStreak()
         }
-
+        
         btnAddFriend.setOnClickListener {
             showAddOrEditFriendDialog(editIndex = null, currentName = "")
         }
