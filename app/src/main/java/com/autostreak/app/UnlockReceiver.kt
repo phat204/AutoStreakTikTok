@@ -23,9 +23,14 @@ class UnlockReceiver : BroadcastReceiver() {
         }
 
         if (hasPendingTarget) {
+            val pendingResult = goAsync()
             Handler(Looper.getMainLooper()).postDelayed({
-                if (!StreakAccessibilityService.isRunning) {
-                    StreakAccessibilityService.instance?.startAutoStreak()
+                try {
+                    if (!StreakAccessibilityService.isRunning) {
+                        StreakAccessibilityService.instance?.startAutoStreak()
+                    }
+                } finally {
+                    pendingResult.finish()
                 }
             }, 2500)
         }

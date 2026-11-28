@@ -1,11 +1,15 @@
 package com.autostreak.app
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 
 object StreakNotifier {
     private const val CHANNEL_ID = "autostreak_evening_reminder"
@@ -58,6 +62,12 @@ object StreakNotifier {
             .setContentIntent(runPendingIntent)
             .addAction(0, "Mở app", openAppPendingIntent)
             .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
 
         manager.notify(NOTIF_ID, notification)
     }

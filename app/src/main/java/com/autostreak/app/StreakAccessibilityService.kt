@@ -19,6 +19,9 @@ class StreakAccessibilityService : AccessibilityService() {
         const val ID_CHAT_ROW = "$TIKTOK_PKG:id/w8_"
         const val ID_USER_NAME = "$TIKTOK_PKG:id/user_name"
 
+        private val TIME_REGEX = Regex("""^\d{1,2}:\d{2}$""")
+        private val RELATIVE_TIME_REGEX = Regex("""^\d+\s*[mhdwMHDW]$""")
+
         @Volatile
         var instance: StreakAccessibilityService? = null
 
@@ -44,6 +47,7 @@ class StreakAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        handler.removeCallbacksAndMessages(null)
         releaseWakeLock()
         instance = null
         isRunning = false
@@ -51,6 +55,7 @@ class StreakAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {
+        handler.removeCallbacksAndMessages(null)
         releaseWakeLock()
         isRunning = false
     }
@@ -146,9 +151,8 @@ class StreakAccessibilityService : AccessibilityService() {
         }
 
         val rawText = node.text?.toString()
-        if (!rawText.isNullOrBlank() && !rawText.contains("
-")) {
-            val cleaned = rawText.replace("‎", "").trim()
+        if (!rawText.isNullOrBlank() && !rawText.contains("\n")) {
+            val cleaned = rawText.replace("\u200e", "").trim()
             if (isLikelyUserName(cleaned)) {
                 out.add(cleaned)
             }
@@ -163,8 +167,8 @@ class StreakAccessibilityService : AccessibilityService() {
     private fun isLikelyUserName(text: String): Boolean {
         if (text.length !in 2..26) return false
         if (text.all { it.isDigit() }) return false
-        if (Regex("^\d{1,2}:\d{2}$").matches(text)) return false
-        if (Regex("^\d+\s*[mhdwMHDW]$").matches(text)) return false
+        if (TIME_REGEX.matches(text)) return false
+        if (RELATIVE_TIME_REGEX.matches(text)) return false
 
         val lower = text.lowercase()
         val exactBlocked = setOf(
@@ -332,7 +336,7 @@ class StreakAccessibilityService : AccessibilityService() {
     private fun extractUserName(row: AccessibilityNodeInfo): String? {
         val nodes = row.findAccessibilityNodeInfosByViewId(ID_USER_NAME)
         val raw = nodes.firstOrNull()?.text?.toString() ?: return null
-        return raw.replace("‎", "").trim().ifEmpty { null }
+        return raw.replace("\u200e", "").trim().ifEmpty { null }
     }
 
     private fun hasStreakNumber(node: AccessibilityNodeInfo): Boolean {
@@ -379,7 +383,10 @@ class StreakAccessibilityService : AccessibilityService() {
         if (!node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             val rect = Rect()
             node.getBoundsInScreen(rect)
-            val path = Path().apply { moveTo(rect.exactCenterX(), rect.exactCenterY()) }
+            if (rect.isEmpty) return
+            val cx = rect.exactCenterX().coerceAtLeast(0f)
+            val cy = rect.exactCenterY().coerceAtLeast(0f)
+            val path = Path().apply { moveTo(cx, cy) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
                 .build()
