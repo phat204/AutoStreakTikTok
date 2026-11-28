@@ -3,17 +3,34 @@ package com.autostreak.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
+import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.Instant
 
 class MainActivity : AppCompatActivity() {
+
+    private val supabaseCheckVipUrl =
+        "https://dotgjybrumhlnxlllzer.supabase.co/functions/v1/check-vip"
+    private val bankId = "MB" // Đổi thành mã ngân hàng bạn liên kết trên SePay (VD: MB, VCB, ACB, BIDV...)
+    private val accountNo = "0396589808" // Đổi thành số tài khoản nhận tiền của bạn
+    private val vipAmountVnd = 20000
 
     private lateinit var tvTierBadge: TextView
     private lateinit var tvLicenseStatus: TextView
@@ -37,11 +54,13 @@ class MainActivity : AppCompatActivity() {
         bindViews()
         setupActions()
         refreshLicenseAndAdsState()
+        syncVipFromServer(showToast = false)
     }
 
     override fun onResume() {
         super.onResume()
         refreshLicenseAndAdsState()
+        syncVipFromServer(showToast = false)
     }
 
     private fun bindViews() {
@@ -156,47 +175,156 @@ class MainActivity : AppCompatActivity() {
 
     private fun showVipDialog(deviceId: String) {
         val isVip = LicenseManager.isVipNoAds(this)
+        val remainDays = LicenseManager.getVipRemainingDays(this)
         val prefillText = "Mua VIP Auto Streak - Mã thiết bị: $deviceId"
-        val message = if (isVip) {
-            "Thiết bị ($deviceId) đang sở hữu gói VIP NO-ADS: đã tắt toàn bộ quảng cáo."
+
+        val statusText = if (isVip) {
+            "Đang dùng VIP NO-ADS (còn khoảng $remainDays ngày).\n" +
+                "Quét mã QR bên dưới để gia hạn cộng dồn thêm ngày:"
         } else {
-            "Quyền lợi gói VIP NO-ADS:\n" +
-                "• Tắt vĩnh viễn 100% quảng cáo trên ứng dụng\n" +
-                "• Giữ nguyên toàn bộ tính năng tự giữ chuỗi, quét hộp thư & nhắc cuối ngày\n\n" +
-                "Mã thiết bị của bạn: $deviceId\n" +
-                "Chọn kênh bên dưới để gửi mã thiết bị nhận Key VIP:"
+            "Gói VIP NO-ADS (20.000đ / 30 ngày):\n" +
+                "• Tắt 100% quảng cáo trên ứng dụng\n" +
+                "• Tự động kích hoạt & gia hạn cộng dồn ngày"
         }
 
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 32, 48, 16)
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+
+        val tvInfo = TextView(this).apply {
+            text = "$statusText\n\nNội dung CK: VIP $deviceId\n" +
+                "Mã thiết bị: $deviceId\n" +
+                "(Lưu ý: Tắt tạm Trợ năng nếu app Ngân hàng chặn đăng nhập)"
+            textSize = 14f
+        }
+        container.addView(tvInfo)
+
+        val ivQr = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(600, 600).apply {
+                topMargin = 20
+                bottomMargin = 16
+            }
+        }
+        container.addView(ivQr)
+
+        val btnOpenAccessibility = Button(this).apply {
+            text = "Mở Cài đặt Trợ năng"
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "Không mở được Cài đặt Trợ năng.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        container.addView(btnOpenAccessibility)
+
+        val addInfoEncoded = Uri.encode("VIP $deviceId")
+        val qrUrl =
+            "https://img.vietqr.io/image/$bankId-$accountNo-compact2.png?amount=$vipAmountVnd&addInfo=$addInfoEncoded"
+
+        Thread {
+            try {
+                URL(qrUrl).openStream().use { stream ->
+                    val bitmap = BitmapFactory.decodeStream(stream)
+                    if (bitmap != null) {
+                        runOnUiThread { ivQr.setImageBitmap(bitmap) }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }.start()
+
         AlertDialog.Builder(this)
-            .setTitle(if (isVip) "Đang dùng VIP NO-ADS" else "Nâng cấp VIP Tắt Quảng Cáo")
-            .setMessage(message)
-            .setPositiveButton("Nhắn Telegram") { _, _ ->
-                copyToClipboard("Device ID", deviceId)
-                val encoded = android.net.Uri.encode(prefillText)
-                openExternalUrl("https://t.me/phatdt204?text=$encoded")
+            .setTitle(if (isVip) "Gia hạn VIP tự động" else "Nâng cấp VIP tự động")
+            .setView(container)
+            .setPositiveButton("Đã CK / Kiểm tra") { _, _ ->
+                syncVipFromServer(showToast = true)
             }
-            .setNeutralButton("Nhắn Zalo") { _, _ ->
-                copyToClipboard("Device ID", deviceId)
-                Toast.makeText(
-                    this,
-                    "Đã copy sẵn mã $deviceId, hãy dán vào khung chat Zalo!",
-                    Toast.LENGTH_LONG
-                ).show()
-                openExternalUrl("https://zalo.me/0396589808")
+            .setNeutralButton("Copy nội dung CK") { _, _ ->
+                copyToClipboard("Transfer Content", "VIP $deviceId")
+                Toast.makeText(this, "Đã copy nội dung CK: VIP $deviceId", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Đóng", null)
+            .setNegativeButton("Liên hệ hỗ trợ") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("Liên hệ hỗ trợ / Cấp Key")
+                    .setMessage(prefillText)
+                    .setPositiveButton("Nhắn Telegram") { _, _ ->
+                        copyToClipboard("Device ID", deviceId)
+                        val encoded = Uri.encode(prefillText)
+                        openExternalUrl("https://t.me/phatdt204?text=$encoded")
+                    }
+                    .setNeutralButton("Nhắn Zalo") { _, _ ->
+                        copyToClipboard("Device ID", deviceId)
+                        Toast.makeText(
+                            this,
+                            "Đã copy sẵn mã $deviceId, hãy dán vào khung chat Zalo!",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        openExternalUrl("https://zalo.me/0396589808")
+                    }
+                    .setNegativeButton("Đóng", null)
+                    .show()
+            }
             .show()
+    }
+
+    private fun syncVipFromServer(showToast: Boolean) {
+        Thread {
+            try {
+                val deviceId = LicenseManager.getDeviceId(this)
+                val conn = URL("$supabaseCheckVipUrl?device_id=$deviceId").openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                if (conn.responseCode == HttpURLConnection.HTTP_OK) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(body)
+                    val vipUntilRaw = json.optString("vip_until", "")
+                    val serverNowRaw = json.optString("server_now", "")
+
+                    if (vipUntilRaw.isNotBlank() && vipUntilRaw != "null") {
+                        val untilMs = Instant.parse(vipUntilRaw).toEpochMilli()
+                        val nowMs = if (serverNowRaw.isNotBlank() && serverNowRaw != "null") {
+                            Instant.parse(serverNowRaw).toEpochMilli()
+                        } else {
+                            System.currentTimeMillis()
+                        }
+                        LicenseManager.applyServerVipExpiry(this, untilMs, nowMs)
+                    }
+                }
+                conn.disconnect()
+            } catch (_: Exception) {
+            } finally {
+                val activeVip = LicenseManager.isVipNoAds(this)
+                runOnUiThread {
+                    refreshLicenseAndAdsState()
+                    if (showToast) {
+                        if (activeVip) {
+                            val days = LicenseManager.getVipRemainingDays(this)
+                            Toast.makeText(
+                                this,
+                                "Đã kích hoạt/gia hạn VIP! Còn khoảng $days ngày.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            Toast.makeText(
+                                this,
+                                "Chưa ghi nhận giao dịch mới. Hãy đợi vài giây rồi bấm kiểm tra lại!",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun openExternalUrl(url: String) {
         try {
-            startActivity(
-                android.content.Intent(
-                    android.content.Intent.ACTION_VIEW,
-                    android.net.Uri.parse(url)
-                )
-            )
-        } catch (e: Exception) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
             Toast.makeText(this, "Không tìm thấy ứng dụng phù hợp trên máy.", Toast.LENGTH_SHORT).show()
         }
     }
@@ -206,9 +334,10 @@ class MainActivity : AppCompatActivity() {
         val isActivated = LicenseManager.isActivated(this)
 
         if (isVip) {
+            val remainDays = LicenseManager.getVipRemainingDays(this)
             tvTierBadge.text = "VIP NO-ADS"
-            tvLicenseStatus.text = "TRẠNG THÁI: VIP PRO (ĐÃ TẮT TOÀN BỘ QUẢNG CÁO)"
-            btnVipUpgrade.text = "ĐÃ LÀ VIP"
+            tvLicenseStatus.text = "TRẠNG THÁI: VIP PRO (CÒN ~$remainDays NGÀY - ĐÃ TẮT QC)"
+            btnVipUpgrade.text = "GIA HẠN VIP"
 
             AdManager.destroyAllAds()
             bannerAdContainer.removeAllViews()

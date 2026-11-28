@@ -2,13 +2,16 @@ package com.autostreak.app
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Context
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -27,6 +30,33 @@ class StreakAccessibilityService : AccessibilityService() {
 
         @Volatile
         var isRunning = false
+
+        fun setAccessibilityEnabledIfPermitted(context: Context, enable: Boolean): Boolean {
+            return try {
+                val serviceName = "${context.packageName}/${StreakAccessibilityService::class.java.canonicalName}"
+                val current = Settings.Secure.getString(
+                    context.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                ) ?: ""
+
+                val services = current.split(":").filter { it.isNotBlank() }.toMutableSet()
+                if (enable) services.add(serviceName) else services.remove(serviceName)
+
+                Settings.Secure.putString(
+                    context.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    services.joinToString(":")
+                )
+                Settings.Secure.putInt(
+                    context.contentResolver,
+                    Settings.Secure.ACCESSIBILITY_ENABLED,
+                    if (services.isNotEmpty()) 1 else 0
+                )
+                true
+            } catch (_: SecurityException) {
+                false
+            }
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -58,6 +88,15 @@ class StreakAccessibilityService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
         releaseWakeLock()
         isRunning = false
+    }
+
+    private fun finishAndAutoDisable() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                disableSelf()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun acquireWakeLock() {
@@ -281,6 +320,7 @@ class StreakAccessibilityService : AccessibilityService() {
                         isRunning = false
                         stepState = State.IDLE
                         releaseWakeLock()
+                        finishAndAutoDisable()
                     } else {
                         lastVisibleNames = visibleNames
                         scrollCount++
@@ -329,6 +369,7 @@ class StreakAccessibilityService : AccessibilityService() {
             State.IDLE -> {
                 isRunning = false
                 releaseWakeLock()
+                finishAndAutoDisable()
             }
         }
     }

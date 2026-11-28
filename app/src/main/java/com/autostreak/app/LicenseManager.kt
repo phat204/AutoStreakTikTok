@@ -25,9 +25,11 @@ object LicenseManager {
         return "PRO-${hash.substring(0, 4)}-${hash.substring(4, 8)}-${hash.substring(8, 12)}"
     }
 
-    fun generateVipKey(deviceId: String): String {
-        val hash = sha256("${deviceId.trim().uppercase()}:$SALT_VIP").uppercase()
-        return "VIP-${hash.substring(0, 4)}-${hash.substring(4, 8)}-${hash.substring(8, 12)}"
+    fun generateTimedVipKey(deviceId: String, yymmdd: String): String {
+        val cleanId = deviceId.trim().uppercase()
+        val cleanDate = yymmdd.trim()
+        val sig = sha256("$cleanId:$cleanDate:$SALT_VIP").uppercase().take(8)
+        return "VIP1M-$cleanDate-$sig"
     }
 
     enum class ActivationResult {
@@ -38,34 +40,62 @@ object LicenseManager {
         val cleanKey = inputKey.trim().uppercase()
         val deviceId = getDeviceId(context)
 
-        // 1. Key VIP vĩnh viễn
-        if (cleanKey == generateVipKey(deviceId)) {
-            SecurePrefs.clearVipExpiry(context)
-            SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_VIP)
-            return ActivationResult.VIP_ACTIVATED
-        }
-
-        // 2. Key VIP có thời hạn (ví dụ 1 tháng: VIP1M-YYMMDD-XXXXXXXX)
-        val expireMillis = verifyTimedVipKey(context, cleanKey)
+        // 1. Key VIP có thời hạn (VD: VIP1M-YYMMDD-XXXXXXXX)
+        val expireMillis = verifyTimedVipKey(deviceId, cleanKey)
         if (expireMillis != null) {
-            SecurePrefs.setVipExpiryMillis(context, expireMillis)
-            SecurePrefs.updateLastSeenMillis(context, System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            // Nếu đang có hạn VIP lớn hơn (ví dụ vừa gia hạn/nạp thêm), giữ mốc lớn nhất
+            val currentExpire = SecurePrefs.getVipExpiryMillis(context)
+            val finalExpire = maxOf(currentExpire, expireMillis)
+
+            SecurePrefs.saveLicenseKey(context, cleanKey)
+            SecurePrefs.setVipExpiryMillis(context, finalExpire)
+            SecurePrefs.updateLastSeenMillis(context, maxOf(SecurePrefs.getLastSeenMillis(context), now))
             SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_VIP)
             return ActivationResult.VIP_ACTIVATED
         }
 
-        // 3. Key thường (PRO)
+        // 2. Key thường (PRO)
         if (cleanKey == generateBasicKey(deviceId)) {
-            SecurePrefs.clearVipExpiry(context)
-            SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_BASIC)
+            SecurePrefs.saveLicenseKey(context, cleanKey)
+            // Chỉ hạ tier nếu hiện tại không còn hạn VIP hợp lệ
+            if (!isVipNoAds(context)) {
+                SecurePrefs.clearVipExpiry(context)
+                SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_BASIC)
+            }
             return ActivationResult.BASIC_ACTIVATED
         }
 
         return ActivationResult.INVALID
     }
 
+    /**
+     * Dùng khi webhook/API Supabase trả về mốc hết hạn VIP mới nhất (epoch millis).
+     * Hỗ trợ gia hạn cộng dồn: nếu server trả về mốc mới lớn hơn mốc đang lưu sẽ cập nhật lên.
+     */
+    fun applyServerVipExpiry(context: Context, serverVipUntilMillis: Long, serverNowMillis: Long = System.currentTimeMillis()) {
+        val currentExpire = SecurePrefs.getVipExpiryMillis(context)
+        val newExpire = maxOf(currentExpire, serverVipUntilMillis)
+
+        SecurePrefs.updateLastSeenMillis(context, maxOf(SecurePrefs.getLastSeenMillis(context), serverNowMillis))
+
+        if (newExpire > serverNowMillis) {
+            SecurePrefs.setVipExpiryMillis(context, newExpire)
+            SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_VIP)
+        } else if (SecurePrefs.getLicenseTier(context) == SecurePrefs.TIER_VIP) {
+            SecurePrefs.clearVipExpiry(context)
+            SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_BASIC)
+        }
+    }
+
+    fun getVipRemainingDays(context: Context): Int {
+        if (!isVipNoAds(context)) return 0
+        val expireMillis = SecurePrefs.getVipExpiryMillis(context)
+        val diffMs = (expireMillis - System.currentTimeMillis()).coerceAtLeast(0L)
+        return ((diffMs + 86_399_999L) / 86_400_000L).toInt()
+    }
+
     fun isActivated(context: Context): Boolean {
-        // Đảm bảo đồng bộ trạng thái nếu VIP 1 tháng đã hết hạn
         isVipNoAds(context)
         return SecurePrefs.getLicenseTier(context) != SecurePrefs.TIER_FREE
     }
@@ -76,20 +106,20 @@ object LicenseManager {
         }
 
         val expireMillis = SecurePrefs.getVipExpiryMillis(context)
-        // Nếu expireMillis <= 0L nghĩa là key VIP vĩnh viễn
         if (expireMillis <= 0L) {
-            return true
+            SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_BASIC)
+            return false
         }
 
         val now = System.currentTimeMillis()
         val lastSeen = SecurePrefs.getLastSeenMillis(context)
 
-        // Chống lùi đồng hồ hệ thống quá 5 phút
+        // Chống chỉnh lùi đồng hồ hệ thống quá 5 phút
         if (lastSeen > 0L && now + CLOCK_BACKWARD_TOLERANCE_MS < lastSeen) {
             return false
         }
 
-        // Hết hạn 1 tháng -> hạ xuống gói PRO (hoặc TIER_FREE nếu muốn)
+        // Hết hạn VIP -> tự chuyển về TIER_BASIC và bật lại quảng cáo
         if (now > expireMillis) {
             SecurePrefs.clearVipExpiry(context)
             SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_BASIC)
@@ -100,8 +130,8 @@ object LicenseManager {
         return true
     }
 
-    // Phần 3: Kiểm tra key VIP có hạn dùng (VIP1M-YYMMDD-XXXXXXXX)
-    private fun verifyTimedVipKey(context: Context, key: String): Long? {
+    // Định dạng: VIP1M-YYMMDD-XXXXXXXX
+    private fun verifyTimedVipKey(deviceId: String, key: String): Long? {
         val parts = key.trim().uppercase().split("-")
         if (parts.size != 3 || parts[0] != "VIP1M") return null
 
@@ -109,7 +139,6 @@ object LicenseManager {
         val sig = parts[2]
         if (yymmdd.length != 6 || sig.length != 8) return null
 
-        val deviceId = getDeviceId(context)
         val expectedSig = sha256("$deviceId:$yymmdd:$SALT_VIP").uppercase().take(8)
         if (sig != expectedSig) return null
 

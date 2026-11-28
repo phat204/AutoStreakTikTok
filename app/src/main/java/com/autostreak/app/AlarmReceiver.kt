@@ -6,6 +6,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import java.util.Calendar
 
 class AlarmReceiver : BroadcastReceiver() {
@@ -13,7 +15,16 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         scheduleDaily(context, SecurePrefs.getHour(context), SecurePrefs.getMinute(context))
         if (!LicenseManager.isActivated(context)) return
-        StreakAccessibilityService.instance?.startAutoStreak()
+
+        val enabledByPermission = StreakAccessibilityService.setAccessibilityEnabledIfPermitted(context, true)
+        val existingService = StreakAccessibilityService.instance
+        if (existingService != null) {
+            existingService.startAutoStreak()
+        } else if (enabledByPermission) {
+            Handler(Looper.getMainLooper()).postDelayed({
+                StreakAccessibilityService.instance?.startAutoStreak()
+            }, 1200)
+        }
     }
 
     companion object {
