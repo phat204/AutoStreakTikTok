@@ -25,11 +25,10 @@ import com.google.android.gms.ads.nativead.NativeAd
 import com.google.android.gms.ads.nativead.NativeAdView
 
 object AdManager {
-    // ID Test chuẩn của Google AdMob — thay bằng ID thật của bạn trước khi phát hành rộng rãi
-    private const val APP_OPEN_ID = "ca-app-pub-3940256099942544/9257395921"
-    private const val BANNER_ID = "ca-app-pub-3940256099942544/9214589741"
-    private const val INTERSTITIAL_ID = "ca-app-pub-3940256099942544/1033173712"
-    private const val NATIVE_ID = "ca-app-pub-3940256099942544/2247696110"
+    private const val APP_OPEN_ID = "ca-app-pub-6607254337033111/2036897470"
+    private const val BANNER_ID = "ca-app-pub-6607254337033111/1791540809"
+    private const val INTERSTITIAL_ID = "ca-app-pub-6607254337033111/2228469165"
+    private const val NATIVE_ID = "ca-app-pub-6607254337033111/2134642384"
 
     private var appOpenAd: AppOpenAd? = null
     private var isLoadingAppOpen = false
@@ -62,6 +61,7 @@ object AdManager {
                     appOpenAd = ad
                     isLoadingAppOpen = false
                 }
+
                 override fun onAdFailedToLoad(error: LoadAdError) {
                     appOpenAd = null
                     isLoadingAppOpen = false
@@ -83,6 +83,7 @@ object AdManager {
                 isShowingFullScreenAd = false
                 preloadAppOpen(activity)
             }
+
             override fun onAdFailedToShowFullScreenContent(adError: AdError) {
                 isShowingFullScreenAd = false
                 preloadAppOpen(activity)
@@ -91,7 +92,7 @@ object AdManager {
         ad.show(activity)
     }
 
-    // 2. ADAPTIVE BANNER AD (Ghim đáy màn hình, không che nút bấm)
+    // 2. ADAPTIVE BANNER AD
     fun bindAdaptiveBanner(activity: Activity, container: ViewGroup) {
         if (LicenseManager.isVipNoAds(activity)) {
             container.removeAllViews()
@@ -115,7 +116,7 @@ object AdManager {
         adView.loadAd(AdRequest.Builder().build())
     }
 
-    // 3. NATIVE AD (Thẻ giao diện tối đồng bộ UI)
+    // 3. NATIVE AD
     fun bindNativeAd(activity: Activity, container: ViewGroup) {
         if (LicenseManager.isVipNoAds(activity)) {
             currentNativeAd?.destroy()
@@ -174,7 +175,7 @@ object AdManager {
         adView.setNativeAd(nativeAd)
     }
 
-    // 4. INTERSTITIAL AD (Chèn sau thao tác kích hoạt hoặc quét danh sách)
+    // 4. INTERSTITIAL AD
     fun preloadInterstitial(context: Context) {
         if (LicenseManager.isVipNoAds(context) || isLoadingInterstitial || interstitialAd != null) return
         isLoadingInterstitial = true
@@ -187,6 +188,7 @@ object AdManager {
                     interstitialAd = ad
                     isLoadingInterstitial = false
                 }
+
                 override fun onAdFailedToLoad(error: LoadAdError) {
                     interstitialAd = null
                     isLoadingInterstitial = false
@@ -214,6 +216,7 @@ object AdManager {
                 preloadInterstitial(activity)
                 onComplete()
             }
+
             override fun onAdFailedToShowFullScreenContent(adError: AdError) {
                 isShowingFullScreenAd = false
                 preloadInterstitial(activity)
