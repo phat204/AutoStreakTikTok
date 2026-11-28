@@ -156,25 +156,49 @@ class MainActivity : AppCompatActivity() {
 
     private fun showVipDialog(deviceId: String) {
         val isVip = LicenseManager.isVipNoAds(this)
+        val prefillText = "Mua VIP Auto Streak - Mã thiết bị: $deviceId"
         val message = if (isVip) {
-            "Thiết bị ($deviceId) đang sở hữu gói VIP NO-ADS: đã tắt toàn bộ Banner, Native Ad, App Open Ad và Interstitial Ad."
+            "Thiết bị ($deviceId) đang sở hữu gói VIP NO-ADS: đã tắt toàn bộ quảng cáo."
         } else {
             "Quyền lợi gói VIP NO-ADS:\n" +
-                "• Tắt vĩnh viễn 100% quảng cáo trên toàn bộ ứng dụng\n" +
-                "• Giữ nguyên toàn bộ tính năng tự giữ chuỗi, quét hộp thư, mở khóa & nhắc cuối ngày\n\n" +
+                "• Tắt vĩnh viễn 100% quảng cáo trên ứng dụng\n" +
+                "• Giữ nguyên toàn bộ tính năng tự giữ chuỗi, quét hộp thư & nhắc cuối ngày\n\n" +
                 "Mã thiết bị của bạn: $deviceId\n" +
-                "Gửi mã này để nhận Key dạng VIP-XXXX-XXXX-XXXX và dán vào ô kích hoạt."
+                "Chọn kênh bên dưới để gửi mã thiết bị nhận Key VIP:"
         }
 
         AlertDialog.Builder(this)
             .setTitle(if (isVip) "Đang dùng VIP NO-ADS" else "Nâng cấp VIP Tắt Quảng Cáo")
             .setMessage(message)
-            .setPositiveButton("Copy Mã Thiết Bị") { _, _ ->
+            .setPositiveButton("Nhắn Telegram") { _, _ ->
                 copyToClipboard("Device ID", deviceId)
-                Toast.makeText(this, "Đã copy mã thiết bị: $deviceId", Toast.LENGTH_SHORT).show()
+                val encoded = android.net.Uri.encode(prefillText)
+                openExternalUrl("https://t.me/phatdt204?text=$encoded")
+            }
+            .setNeutralButton("Nhắn Zalo") { _, _ ->
+                copyToClipboard("Device ID", deviceId)
+                Toast.makeText(
+                    this,
+                    "Đã copy sẵn mã $deviceId, hãy dán vào khung chat Zalo!",
+                    Toast.LENGTH_LONG
+                ).show()
+                openExternalUrl("https://zalo.me/0396589808")
             }
             .setNegativeButton("Đóng", null)
             .show()
+    }
+
+    private fun openExternalUrl(url: String) {
+        try {
+            startActivity(
+                android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(url)
+                )
+            )
+        } catch (e: Exception) {
+            Toast.makeText(this, "Không tìm thấy ứng dụng phù hợp trên máy.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun refreshLicenseAndAdsState() {

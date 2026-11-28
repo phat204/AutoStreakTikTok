@@ -152,6 +152,16 @@
                 android:layout_marginTop="12dp"
                 android:visibility="gone" />
 
+            <TextView
+                android:id="@+id/tvSupportContact"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:text="Hỗ trợ cấp Key PRO / VIP: Zalo 0396.589.808 • Telegram @phatdt204"
+                android:textColor="#9CA3AF"
+                android:textSize="11sp" />
+
             <!-- Thẻ Điều khiển chính -->
             <LinearLayout
                 android:layout_width="match_parent"
