@@ -1,353 +1,227 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/lux_bg"
-    android:padding="16dp">
+    android:background="#0B0E14"
+    android:orientation="vertical">
 
-    <LinearLayout
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/mainScrollView"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingBottom="28dp">
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:fillViewport="true"
+        android:padding="16dp">
 
-        <!-- Header Hero -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:background="@drawable/bg_lux_card"
-            android:padding="18dp"
-            android:layout_marginBottom="14dp">
+            android:orientation="vertical">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="PRIVATE EDITION • OBSIDIAN STUDIO"
-                android:textColor="@color/lux_gold"
-                android:textSize="11sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.12"
-                android:background="@drawable/bg_lux_badge"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:paddingTop="5dp"
-                android:paddingBottom="5dp" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="AUTO STREAK PRO"
-                android:textColor="@color/lux_text_primary"
-                android:textSize="26sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.04"
-                android:paddingTop="10dp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Tự động duy trì chuỗi tương tác mượt mà, thông minh và bảo mật theo từng thiết bị."
-                android:textColor="@color/lux_text_secondary"
-                android:textSize="13sp"
-                android:paddingTop="4dp" />
-
-            <TextView
-                android:id="@+id/tvLicenseStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Trạng thái: Đang kiểm tra bản quyền..."
-                android:textColor="@color/lux_cyan"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:paddingTop="10dp" />
-        </LinearLayout>
-
-        <!-- License Card -->
-        <LinearLayout
-            android:id="@+id/licenseContainer"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:background="@drawable/bg_lux_license_card"
-            android:padding="18dp"
-            android:layout_marginBottom="14dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="KÍCH HOẠT BẢN QUYỀN THIẾT BỊ"
-                android:textColor="@color/lux_gold"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.06" />
-
-            <TextView
-                android:id="@+id/tvDeviceId"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Mã thiết bị: --------"
-                android:textColor="@color/lux_text_primary"
-                android:textSize="17sp"
-                android:textStyle="bold"
-                android:paddingTop="8dp" />
-
-            <Button
-                android:id="@+id/btnCopyDeviceId"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:text="SAO CHÉP MÃ THIẾT BỊ"
-                android:textColor="@color/lux_text_primary"
-                android:textStyle="bold"
-                android:background="@drawable/bg_lux_btn_dark"
-                android:layout_marginTop="10dp" />
-
-            <EditText
-                android:id="@+id/etLicenseKey"
-                android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:hint="Nhập Key kích hoạt (10 ký tự)"
-                android:textColor="@color/lux_text_primary"
-                android:textColorHint="@color/lux_text_secondary"
-                android:inputType="textCapCharacters"
-                android:background="@drawable/bg_lux_input"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:layout_marginTop="10dp" />
-
-            <Button
-                android:id="@+id/btnActivate"
-                android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:text="KÍCH HOẠT NGAY"
-                android:textColor="#111827"
-                android:textStyle="bold"
-                android:background="@drawable/bg_lux_btn_gold"
-                android:layout_marginTop="10dp" />
-        </LinearLayout>
-
-        <!-- Schedule & Evening Reminder Card -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:background="@drawable/bg_lux_card"
-            android:padding="18dp"
-            android:layout_marginBottom="14dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="LỊCH CHẠY TỰ ĐỘNG &amp; NHẮC CUỐI NGÀY"
-                android:textColor="@color/lux_gold"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.06"
-                android:paddingBottom="8dp" />
-
-            <TimePicker
-                android:id="@+id/timePicker"
-                android:layout_width="match_parent"
-                android:layout_height="155dp"
-                android:timePickerMode="spinner" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Giờ nhắc thông báo cuối ngày (chạm vào thông báo để tự chạy ngay):"
-                android:textColor="@color/lux_text_secondary"
-                android:textSize="13sp"
-                android:paddingTop="8dp"
-                android:paddingBottom="6dp" />
-
+            <!-- Tiêu đề & Badge phiên bản -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <EditText
-                    android:id="@+id/etReminderHour"
+                <TextView
+                    android:id="@+id/tvAppTitle"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
+                    android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:gravity="center"
-                    android:hint="Giờ (0-23)"
-                    android:textColor="@color/lux_text_primary"
-                    android:textColorHint="@color/lux_text_secondary"
-                    android:inputType="number"
-                    android:background="@drawable/bg_lux_input" />
+                    android:text="AUTO STREAK PRO"
+                    android:textColor="#F9FAFB"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
 
-                <EditText
-                    android:id="@+id/etReminderMinute"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="1"
-                    android:layout_marginStart="10dp"
-                    android:gravity="center"
-                    android:hint="Phút (0-59)"
-                    android:textColor="@color/lux_text_primary"
-                    android:textColorHint="@color/lux_text_secondary"
-                    android:inputType="number"
-                    android:background="@drawable/bg_lux_input" />
+                <TextView
+                    android:id="@+id/tvTierBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_lux_badge"
+                    android:paddingStart="10dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="10dp"
+                    android:paddingBottom="4dp"
+                    android:text="FREE"
+                    android:textColor="#F5C451"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
-            <CheckBox
-                android:id="@+id/cbAutoUnlock"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Tự động chạy bù khi mở khóa màn hình"
-                android:textColor="@color/lux_text_primary"
-                android:buttonTint="@color/lux_gold"
-                android:layout_marginTop="10dp" />
-
-            <Button
-                android:id="@+id/btnSave"
-                android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:text="LƯU CẤU HÌNH &amp; HẸN GIỜ"
-                android:textColor="#111827"
-                android:textStyle="bold"
-                android:background="@drawable/bg_lux_btn_gold"
-                android:layout_marginTop="12dp" />
-        </LinearLayout>
-
-        <!-- Inbox Scan & Filter Card -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:background="@drawable/bg_lux_card"
-            android:padding="18dp"
-            android:layout_marginBottom="14dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="QUÉT HỘP THƯ &amp; DANH SÁCH LỌC"
-                android:textColor="@color/lux_cyan"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.06" />
-
-            <Button
-                android:id="@+id/btnScanInbox"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:text="QUÉT TÊN TỪ HỘP THƯ TIKTOK"
-                android:textColor="#090D16"
-                android:textStyle="bold"
-                android:background="@drawable/bg_lux_btn_cyan"
-                android:layout_marginTop="10dp" />
-
-            <TextView
-                android:id="@+id/tvScannedHint"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Chưa có danh sách quét. Bấm Quét tên để tự mở Hộp thư và lấy danh sách."
-                android:textColor="@color/lux_text_secondary"
-                android:textSize="12sp"
-                android:paddingTop="8dp"
-                android:paddingBottom="6dp" />
-
+            <!-- Thẻ Bản quyền & Phân quyền VIP tắt quảng cáo -->
             <LinearLayout
-                android:id="@+id/scannedContainer"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical" />
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_lux_license_card"
+                android:orientation="vertical"
+                android:padding="14dp">
 
-            <EditText
-                android:id="@+id/etWhitelist"
+                <TextView
+                    android:id="@+id/tvLicenseStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="TRẠNG THÁI: CHƯA KÍCH HOẠT"
+                    android:textColor="#F5C451"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvDeviceId"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Mã thiết bị: Đang tải..."
+                        android:textColor="#D1D5DB"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnCopyDeviceId"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:background="@drawable/bg_lux_btn_dark"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="Copy ID"
+                        android:textColor="#E5E7EB"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <EditText
+                    android:id="@+id/edtLicenseKey"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_lux_input"
+                    android:hint="Nhập Key PRO-... hoặc VIP-... (tắt quảng cáo)"
+                    android:inputType="textCapCharacters|textVisiblePassword"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:singleLine="true"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#6B7280"
+                    android:textSize="13sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnActivate"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_lux_btn_cyan"
+                        android:text="KÍCH HOẠT"
+                        android:textColor="#0B0E14"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnVipUpgrade"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_lux_btn_gold"
+                        android:text="MUA VIP TẮT QC"
+                        android:textColor="#111827"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Thẻ Native Ad đặt tách biệt trong vùng cuộn, tự ẩn khi đã lên VIP -->
+            <FrameLayout
+                android:id="@+id/nativeAdContainer"
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:hint="Whitelist người ưu tiên (cách nhau dấu phẩy)"
-                android:textColor="@color/lux_text_primary"
-                android:textColorHint="@color/lux_text_secondary"
-                android:background="@drawable/bg_lux_input"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:layout_marginTop="10dp" />
-
-            <EditText
-                android:id="@+id/etBlacklist"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:hint="Blacklist bỏ qua (cách nhau dấu phẩy)"
-                android:textColor="@color/lux_text_primary"
-                android:textColorHint="@color/lux_text_secondary"
-                android:background="@drawable/bg_lux_input"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:layout_marginTop="10dp" />
-
-            <EditText
-                android:id="@+id/etMessages"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:hint="Tin nhắn mẫu giữ chuỗi (cách nhau dấu phẩy)"
-                android:textColor="@color/lux_text_primary"
-                android:textColorHint="@color/lux_text_secondary"
-                android:background="@drawable/bg_lux_input"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:layout_marginTop="10dp" />
-        </LinearLayout>
-
-        <!-- Actions & Permissions Card -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:background="@drawable/bg_lux_card"
-            android:padding="18dp">
-
-            <TextView
-                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="QUYỀN HỆ THỐNG &amp; ĐIỀU KHIỂN"
-                android:textColor="@color/lux_gold"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.06"
-                android:paddingBottom="6dp" />
+                android:layout_marginTop="12dp"
+                android:visibility="gone" />
 
-            <Button
-                android:id="@+id/btnAccessibility"
+            <!-- Thẻ Điều khiển chính -->
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:text="1. BẬT QUYỀN TRỢ NĂNG (ACCESSIBILITY)"
-                android:textColor="@color/lux_text_primary"
-                android:textStyle="bold"
-                android:background="@drawable/bg_lux_btn_dark"
-                android:layout_marginTop="6dp" />
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_lux_card"
+                android:orientation="vertical"
+                android:padding="14dp">
 
-            <Button
-                android:id="@+id/btnBatterySettings"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:text="2. CHO PHÉP CHẠY NỀN / KHÔNG HẠN CHẾ PIN"
-                android:textColor="@color/lux_text_primary"
-                android:textStyle="bold"
-                android:background="@drawable/bg_lux_btn_dark"
-                android:layout_marginTop="8dp" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="ĐIỀU KHIỂN TỰ ĐỘNG GIỮ CHUỖI"
+                    android:textColor="#F9FAFB"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/btnRunNow"
-                android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:text="3. CHẠY GIỮ CHUỖI NGAY"
-                android:textColor="#090D16"
-                android:textStyle="bold"
-                android:background="@drawable/bg_lux_btn_cyan"
-                android:layout_marginTop="10dp" />
+                <Button
+                    android:id="@+id/btnScanInbox"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_lux_btn_dark"
+                    android:text="QUÉT DANH SÁCH HỘP THƯ TIKTOK"
+                    android:textColor="#F3F4F6"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/btnClearLog"
+                <Button
+                    android:id="@+id/btnStartStreak"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_lux_btn_cyan"
+                    android:text="BẮT ĐẦU CHẠY GIỮ CHUỖI NGAY"
+                    android:textColor="#0B0E14"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvLogSummary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Sẵn sàng thao tác."
+                    android:textColor="#9CA3AF"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <!-- Khoảng đệm cuối để nội dung không sát mép khi cuộn -->
+            <View
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
-                android:text="XÓA NHẬT KÝ ĐÃ GỬI HÔM NAY"
-                android:textColor="@color/lux_text_secondary"
-                android:background="@drawable/bg_lux_btn_dark"
-                android:layout_marginTop="8dp" />
+                android:layout_height="16dp" />
         </LinearLayout>
-    </LinearLayout>
-</ScrollView>
+    </androidx.core.widget.NestedScrollView>
+
+    <!-- Đường phân tách mảnh & Banner ghim đáy cố định, tự ẩn khi đã lên VIP -->
+    <View
+        android:id="@+id/bannerDivider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#1F2937"
+        android:visibility="gone" />
+
+    <FrameLayout
+        android:id="@+id/bannerAdContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#0D1017"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp"
+        android:visibility="gone" />
+</LinearLayout>

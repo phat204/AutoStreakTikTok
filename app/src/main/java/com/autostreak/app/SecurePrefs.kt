@@ -7,6 +7,19 @@ import androidx.security.crypto.MasterKey
 import java.time.LocalDate
 
 object SecurePrefs {
+    const val TIER_FREE = 0
+    const val TIER_BASIC = 1
+    const val TIER_VIP = 2
+    private const val KEY_LICENSE_TIER = "license_tier"
+
+    fun setLicenseTier(context: Context, tier: Int) {
+        prefs(context).edit().putInt(KEY_LICENSE_TIER, tier).apply()
+    }
+
+    fun getLicenseTier(context: Context): Int {
+        return prefs(context).getInt(KEY_LICENSE_TIER, TIER_FREE)
+    }
+
     private const val SECURE_FILE = "autostreak_commercial_vault"
     private const val FALLBACK_FILE = "autostreak_commercial_prefs"
 
