@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -52,6 +53,9 @@ class MainActivity : AppCompatActivity() {
     private val supabaseProfileUrl =
         "https://dotgjybrumhlnxlllizer.supabase.co/rest/v1/user_profiles?on_conflict=device_id"
     private val supabaseAnonKey = "YOUR_SUPABASE_ANON_KEY"
+
+    private val versionJsonUrl =
+        "https://github.com/phat204/AutoStreakTikTok/releases/latest/download/version.json"
 
     private val bankId = "MB"
     private val accountNo = "0396589808"
@@ -111,6 +115,7 @@ class MainActivity : AppCompatActivity() {
 
         syncUserProfileToSupabase("open_app")
         syncVipStatusFromSupabase(silent = true)
+        checkForAppUpdate()
     }
 
     override fun onResume() {
@@ -128,6 +133,63 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         stopVipPolling()
+    }
+
+    private fun checkForAppUpdate() {
+        Thread {
+            try {
+                val conn = (URL(versionJsonUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 7000
+                    readTimeout = 7000
+                }
+                if (conn.responseCode !in 200..299) {
+                    conn.disconnect()
+                    return@Thread
+                }
+                val raw = conn.inputStream.bufferedReader().readText()
+                conn.disconnect()
+
+                val json = JSONObject(raw)
+                val latestCode = json.optInt("latest_version_code", 0)
+                val latestName = json.optString("latest_version_name", "")
+                val apkUrl = json.optString("apk_url", "")
+                val changelog = json.optString("changelog", "Có phiên bản mới.")
+
+                val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageManager.getPackageInfo(packageName, 0)
+                }
+                val currentCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    pkgInfo.longVersionCode.toInt()
+                } else {
+                    @Suppress("DEPRECATION")
+                    pkgInfo.versionCode
+                }
+
+                if (latestCode > currentCode && apkUrl.isNotBlank()) {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        val title = if (latestName.isNotBlank()) {
+                            "Cập nhật AutoStreak ($latestName)"
+                        } else {
+                            "Cập nhật AutoStreak"
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle(title)
+                            .setMessage(changelog)
+                            .setPositiveButton("Tải & Cài đặt") { _, _ ->
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)))
+                            }
+                            .setNegativeButton("Để sau", null)
+                            .show()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }.start()
     }
 
     private fun bindViews() {
@@ -156,9 +218,6 @@ class MainActivity : AppCompatActivity() {
         return digest.joinToString("") { "%02X".format(it) }.take(12)
     }
 
-    /**
-     * Kết nối & áp dụng gói FREE / VIP ngầm 100% theo device_id, không hiển thị hay bắt nhập key
-     */
     private fun silentAutoSyncLicenseState() {
         if (SecurePrefs.isVipActive(this)) {
             SecurePrefs.setLicenseTier(this, SecurePrefs.TIER_VIP)
@@ -201,7 +260,6 @@ class MainActivity : AppCompatActivity() {
             showFaqDialog()
         }
 
-        // Mở TikTok -> Tự bấm sang tab Hộp thư -> Quét danh sách người nhắn tin
         btnScanInbox.setOnClickListener {
             if (!isAccessibilityEnabled()) {
                 showAccessibilityGuideDialog()
@@ -228,7 +286,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Mở TikTok -> Tự bấm sang tab Hộp thư -> Chạy rep chuỗi cho danh sách
         btnStartStreak.setOnClickListener {
             if (!isAccessibilityEnabled()) {
                 showAccessibilityGuideDialog()
@@ -253,7 +310,7 @@ class MainActivity : AppCompatActivity() {
             syncUserProfileToSupabase("streak_run")
             service.startAutoStreak()
         }
-        
+
         btnAddFriend.setOnClickListener {
             showAddOrEditFriendDialog(editIndex = null, currentName = "")
         }
@@ -719,17 +776,5 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
         }.start()
-    }
-
-    private fun openTikTokApp(): Boolean {
-        val launchIntent = packageManager.getLaunchIntentForPackage("com.ss.android.ugc.trill")
-            ?: packageManager.getLaunchIntentForPackage("com.zhiliaoapp.musically")
-        return if (launchIntent != null) {
-            startActivity(launchIntent)
-            true
-        } else {
-            Toast.makeText(this, "Không tìm thấy ứng dụng TikTok trên máy!", Toast.LENGTH_SHORT).show()
-            false
-        }
     }
 }
