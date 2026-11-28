@@ -17,3 +17,4 @@
 -keep class com.autostreak.app.ReminderReceiver$* { *; }
 -keep class com.autostreak.app.ReminderActionReceiver { *; }
 -keep class com.autostreak.app.ReminderActionReceiver$* { *; }
+-dontwarn javax.annotation.**
