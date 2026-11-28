@@ -57,15 +57,12 @@ class MainActivity : AppCompatActivity() {
     private val accountNo = "0396589808"
     private val vipAmountVnd = 20000
 
-    // AdMob Test Unit IDs (luôn hiển thị quảng cáo ngay khi test; đổi sang ID thật khi publish)
     private val bannerAdUnitId = "ca-app-pub-3940256099942544/6300978111"
     private val nativeAdUnitId = "ca-app-pub-3940256099942544/2247696110"
 
     private lateinit var tvTierBadge: TextView
     private lateinit var tvLicenseStatus: TextView
     private lateinit var tvDeviceId: TextView
-    private lateinit var edtLicenseKey: EditText
-    private lateinit var btnActivate: Button
     private lateinit var btnVipUpgrade: Button
     private lateinit var btnFaqHelp: Button
     private lateinit var btnScanInbox: Button
@@ -81,7 +78,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var bannerDivider: View
 
     private var deviceId12: String = ""
-    private val pollingHandler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var isPollingVip = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -108,7 +105,7 @@ class MainActivity : AppCompatActivity() {
         tvDeviceId.text = "Mã thiết bị: $deviceId12  (Chạm để sao chép)"
 
         setupListeners()
-        autoApplyLicenseState()
+        silentAutoSyncLicenseState()
         renderFriendList()
         loadAdsIfNeeded()
 
@@ -118,12 +115,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        autoApplyLicenseState()
+        silentAutoSyncLicenseState()
         renderFriendList()
         syncUserProfileToSupabase("resume_app")
         syncVipStatusFromSupabase(silent = true)
         if (isAccessibilityEnabled()) {
-            tvLogSummary.text = "Dịch vụ Trợ năng: ĐÃ BẬT. Sẵn sàng quét hộp thư và nuôi chuỗi."
+            val count = SecurePrefs.getStreakFriends(this).size
+            tvLogSummary.text = "Trợ năng: ĐÃ BẬT • Đang có $count người trong danh sách nuôi chuỗi."
         }
     }
 
@@ -136,8 +134,6 @@ class MainActivity : AppCompatActivity() {
         tvTierBadge = findViewById(R.id.tvTierBadge)
         tvLicenseStatus = findViewById(R.id.tvLicenseStatus)
         tvDeviceId = findViewById(R.id.tvDeviceId)
-        edtLicenseKey = findViewById(R.id.edtLicenseKey)
-        btnActivate = findViewById(R.id.btnActivate)
         btnVipUpgrade = findViewById(R.id.btnVipUpgrade)
         btnFaqHelp = findViewById(R.id.btnFaqHelp)
         btnScanInbox = findViewById(R.id.btnScanInbox)
@@ -160,32 +156,29 @@ class MainActivity : AppCompatActivity() {
         return digest.joinToString("") { "%02X".format(it) }.take(12)
     }
 
-    private fun autoApplyLicenseState() {
-        val defaultFreeKey = SecurePrefs.generateFreeKey(deviceId12)
-        val savedKey = SecurePrefs.getLicenseKey(this)
-
+    /**
+     * Kết nối & áp dụng gói FREE / VIP ngầm 100% theo device_id, không hiển thị hay bắt nhập key
+     */
+    private fun silentAutoSyncLicenseState() {
         if (SecurePrefs.isVipActive(this)) {
             SecurePrefs.setLicenseTier(this, SecurePrefs.TIER_VIP)
-            val displayVipKey = if (savedKey.startsWith("VIP")) savedKey else "VIP-AUTO-$deviceId12"
-            SecurePrefs.saveLicenseKey(this, displayVipKey)
-            edtLicenseKey.setText(displayVipKey)
+            SecurePrefs.saveLicenseKey(this, "VIP-AUTO-$deviceId12")
 
             val fmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
             val expireStr = fmt.format(Date(SecurePrefs.getVipExpiryMillis(this)))
             tvTierBadge.text = "VIP"
             tvTierBadge.setTextColor(Color.parseColor("#FBBF24"))
-            tvLicenseStatus.text = "Gói VIP (Không quảng cáo) • Hạn đến: $expireStr"
+            tvLicenseStatus.text = "Gói VIP (Tự động kết nối • Không quảng cáo) • Hạn: $expireStr"
         } else {
             if (SecurePrefs.getVipExpiryMillis(this) > 0L) {
                 SecurePrefs.clearVipExpiry(this)
             }
             SecurePrefs.setLicenseTier(this, SecurePrefs.TIER_FREE)
-            SecurePrefs.saveLicenseKey(this, defaultFreeKey)
-            edtLicenseKey.setText(defaultFreeKey)
+            SecurePrefs.saveLicenseKey(this, SecurePrefs.generateFreeKey(deviceId12))
 
             tvTierBadge.text = "FREE"
             tvTierBadge.setTextColor(Color.parseColor("#38BDF8"))
-            tvLicenseStatus.text = "Gói FREE (Tự động kích hoạt • Có quảng cáo)"
+            tvLicenseStatus.text = "Gói FREE (Tự động kết nối • Có quảng cáo)"
         }
     }
 
@@ -200,42 +193,6 @@ class MainActivity : AppCompatActivity() {
             ).show()
         }
 
-        btnActivate.setOnClickListener {
-            val inputKey = edtLicenseKey.text.toString().trim().uppercase()
-            val defaultFreeKey = SecurePrefs.generateFreeKey(deviceId12)
-
-            if (inputKey.isEmpty() || inputKey == defaultFreeKey) {
-                SecurePrefs.clearVipExpiry(this)
-                autoApplyLicenseState()
-                loadAdsIfNeeded()
-                syncUserProfileToSupabase("auto_fill")
-                Toast.makeText(this, "Đã tự điền Key gói FREE của thiết bị.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-
-            val vipExpireMillis = SecurePrefs.parseAndVerifyVipKey(deviceId12, inputKey)
-            if (vipExpireMillis > System.currentTimeMillis()) {
-                SecurePrefs.setVipExpiryMillis(this, vipExpireMillis)
-                SecurePrefs.saveLicenseKey(this, inputKey)
-                autoApplyLicenseState()
-                loadAdsIfNeeded()
-                syncUserProfileToSupabase("auto_fill")
-                Toast.makeText(this, "Kích hoạt gói VIP 30 ngày thành công!", Toast.LENGTH_LONG).show()
-            } else if (vipExpireMillis > 0L) {
-                SecurePrefs.clearVipExpiry(this)
-                autoApplyLicenseState()
-                loadAdsIfNeeded()
-                syncUserProfileToSupabase("auto_fill")
-                Toast.makeText(this, "Key VIP đã hết hạn! App đã tự chuyển về gói FREE.", Toast.LENGTH_LONG).show()
-            } else {
-                Toast.makeText(
-                    this,
-                    "Key không hợp lệ hoặc không khớp thiết bị $deviceId12",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-
         btnVipUpgrade.setOnClickListener {
             showVietQrUpgradeDialog()
         }
@@ -244,16 +201,21 @@ class MainActivity : AppCompatActivity() {
             showFaqDialog()
         }
 
+        // Mở TikTok -> Tự bấm sang tab Hộp thư -> Quét danh sách người nhắn tin
         btnScanInbox.setOnClickListener {
             if (!isAccessibilityEnabled()) {
                 showAccessibilityGuideDialog()
                 return@setOnClickListener
             }
-            val friends = SecurePrefs.getStreakFriends(this)
-            tvLogSummary.text = "Mở TikTok để quét hộp thư (${friends.size} người trong danh sách)..."
-            openTikTokApp()
+            if (!openTikTokApp()) return@setOnClickListener
+
+            tvLogSummary.text = "Đang mở TikTok, tự chuyển sang Hộp thư và lấy danh sách..."
+            mainHandler.postDelayed({
+                StreakAccessibilityService.instance?.requestScanInbox()
+            }, 2200L)
         }
 
+        // Mở TikTok -> Tự bấm sang tab Hộp thư -> Chạy rep chuỗi cho danh sách
         btnStartStreak.setOnClickListener {
             if (!isAccessibilityEnabled()) {
                 showAccessibilityGuideDialog()
@@ -261,13 +223,16 @@ class MainActivity : AppCompatActivity() {
             }
             val friends = SecurePrefs.getStreakFriends(this)
             if (friends.isEmpty()) {
-                Toast.makeText(this, "Danh sách trống! Hãy thêm ít nhất 1 người để nuôi chuỗi.", Toast.LENGTH_SHORT).show()
-                showAddOrEditFriendDialog(editIndex = null, currentName = "")
+                Toast.makeText(this, "Danh sách trống! Bấm 'Quét hộp thư' hoặc '+ Thêm người' trước.", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            tvLogSummary.text = "Đang chạy nuôi chuỗi cho ${friends.size} người: ${friends.joinToString(", ")}"
+            if (!openTikTokApp()) return@setOnClickListener
+
+            tvLogSummary.text = "Đang mở TikTok và chạy chuỗi cho ${friends.size} người..."
             syncUserProfileToSupabase("streak_run")
-            openTikTokApp()
+            mainHandler.postDelayed({
+                StreakAccessibilityService.instance?.requestRunStreak()
+            }, 2200L)
         }
 
         btnAddFriend.setOnClickListener {
@@ -305,7 +270,7 @@ class MainActivity : AppCompatActivity() {
                 • Số tiền: 20.000đ (Gói VIP 30 ngày - Tắt quảng cáo)
                 • Nội dung CK: $transferContent
 
-                Hệ thống tự động kiểm tra mỗi 5 giây sau khi bạn chuyển khoản.
+                Thanh toán xong app tự động lên VIP ngay, không cần nhập key.
             """.trimIndent()
             textSize = 13f
         }
@@ -369,39 +334,36 @@ class MainActivity : AppCompatActivity() {
                         dialog.dismiss()
                         Toast.makeText(
                             this@MainActivity,
-                            "Đã nhận thanh toán! Tự động kích hoạt VIP 30 ngày thành công!",
+                            "Tự động kích hoạt VIP 30 ngày thành công!",
                             Toast.LENGTH_LONG
                         ).show()
                     }
                 }
-                pollingHandler.postDelayed(this, 5000L)
+                mainHandler.postDelayed(this, 4000L)
             }
         }
-        pollingHandler.postDelayed(runnable, 5000L)
+        mainHandler.postDelayed(runnable, 4000L)
     }
 
     private fun stopVipPolling() {
         isPollingVip = false
-        pollingHandler.removeCallbacksAndMessages(null)
+        mainHandler.removeCallbacksAndMessages(null)
     }
 
     private fun showFaqDialog() {
         val faqText = """
-            1. Tôi quên Key VIP hoặc Key FREE thì phải làm sao?
-            -> Bạn KHÔNG cần nhớ key. App tự động nhận diện thiết bị và tự điền sẵn Key FREE hoặc Key VIP ngay khi mở app.
+            1. App có cần nhập Key không?
+            -> KHÔNG. Hệ thống tự động kết nối ngầm theo Mã thiết bị ($deviceId12). Khi bạn thanh toán hoặc được cấp VIP từ hệ thống, máy tự động nâng lên VIP ngay.
 
-            2. Khi hết hạn VIP 30 ngày thì app hoạt động thế nào?
-            -> Khi hết hạn 30 ngày, app tự động chuyển về gói FREE (vẫn nuôi chuỗi bình thường, chỉ bật lại quảng cáo).
+            2. Khi hết hạn VIP 30 ngày thì sao?
+            -> App tự động chuyển về gói FREE (vẫn dùng đầy đủ tính năng nuôi chuỗi, chỉ bật lại quảng cáo).
 
-            3. Chuyển khoản xong bao lâu thì lên VIP?
-            -> Hệ thống tự động duyệt sau 5–15 giây và tự mở khóa VIP. Nếu cần hỗ trợ thủ công, hãy chạm vào dòng "Mã thiết bị: $deviceId12" để sao chép và gửi hỗ trợ.
-
-            4. Gỡ app cài lại có mất gói VIP không?
-            -> Không mất. Gói VIP được lưu theo Mã thiết bị trên máy chủ, cài lại app sẽ tự động khôi phục VIP.
+            3. Làm sao để lấy danh sách người nuôi chuỗi từ TikTok?
+            -> Bật Trợ năng xong, bấm nút "Quét hộp thư". App sẽ tự mở TikTok, chuyển sang tab Hộp thư và lấy danh sách người trò chuyện về cho bạn.
         """.trimIndent()
 
         AlertDialog.Builder(this)
-            .setTitle("Câu hỏi thường gặp & Hỗ trợ")
+            .setTitle("Hỏi đáp & Hỗ trợ")
             .setMessage(faqText)
             .setPositiveButton("Chép Mã thiết bị ($deviceId12)") { _, _ ->
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -432,14 +394,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun showAccessibilityGuideDialog() {
         val message = """
-            Ứng dụng cần quyền Trợ năng (Accessibility) để tự động gửi tin nhắn giữ chuỗi trên TikTok.
+            Ứng dụng cần quyền Trợ năng (Accessibility) để tự chuyển sang Hộp thư và gửi tin nhắn giữ chuỗi trên TikTok.
 
             Các bước bật nhanh:
             1. Bấm "Mở Cài đặt Trợ năng" bên dưới.
             2. Chọn "Ứng dụng đã tải xuống" (hoặc "Dịch vụ đã cài đặt") -> chọn "AutoStreak".
             3. Gạt công tắc BẬT và chọn "Cho phép".
 
-            * Lưu ý trên Android 13/14: Nếu nút gạt bị mờ/khóa, hãy vào Cài đặt -> Ứng dụng -> AutoStreak -> bấm dấu 3 chấm góc trên -> chọn "Cho phép cài đặt bị hạn chế" rồi quay lại bật Trợ năng.
+            * Lưu ý trên Android 13/14: Nếu nút gạt bị mờ/khóa, vào Cài đặt -> Ứng dụng -> AutoStreak -> dấu 3 chấm góc trên -> "Cho phép cài đặt bị hạn chế" rồi bật lại Trợ năng.
         """.trimIndent()
 
         AlertDialog.Builder(this)
@@ -463,7 +425,7 @@ class MainActivity : AppCompatActivity() {
 
         if (friends.isEmpty()) {
             val emptyTv = TextView(this).apply {
-                text = "Chưa có ai trong danh sách. Bấm '+ Thêm người' ở góc phải để thêm."
+                text = "Chưa có ai trong danh sách. Bấm 'Quét hộp thư' hoặc '+ Thêm người' để thêm."
                 setTextColor(Color.parseColor("#94A3B8"))
                 textSize = 13f
                 setPadding(8, 16, 8, 16)
@@ -649,17 +611,17 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (isVip && vipUntilMillis > System.currentTimeMillis()) {
                         SecurePrefs.setVipExpiryMillis(this, vipUntilMillis)
-                        autoApplyLicenseState()
+                        silentAutoSyncLicenseState()
                         loadAdsIfNeeded()
                         syncUserProfileToSupabase("auto_fill")
                         onResult?.invoke(true)
                         if (!silent) {
-                            Toast.makeText(this, "Đã đồng bộ gói VIP thành công!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this, "Đã đồng bộ gói VIP tự động!", Toast.LENGTH_SHORT).show()
                         }
                     } else {
                         if (SecurePrefs.isVipActive(this) && vipUntilMillis <= System.currentTimeMillis()) {
                             SecurePrefs.clearVipExpiry(this)
-                            autoApplyLicenseState()
+                            silentAutoSyncLicenseState()
                             loadAdsIfNeeded()
                             syncUserProfileToSupabase("auto_fill")
                         }
@@ -667,7 +629,7 @@ class MainActivity : AppCompatActivity() {
                         if (!silent) {
                             Toast.makeText(
                                 this,
-                                "Chưa ghi nhận giao dịch VIP cho mã $deviceId12. Vui lòng đợi 5-10s sau khi chuyển khoản.",
+                                "Chưa ghi nhận gói VIP cho mã $deviceId12.",
                                 Toast.LENGTH_LONG
                             ).show()
                         }
@@ -740,13 +702,15 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun openTikTokApp() {
+    private fun openTikTokApp(): Boolean {
         val launchIntent = packageManager.getLaunchIntentForPackage("com.ss.android.ugc.trill")
             ?: packageManager.getLaunchIntentForPackage("com.zhiliaoapp.musically")
-        if (launchIntent != null) {
+        return if (launchIntent != null) {
             startActivity(launchIntent)
+            true
         } else {
             Toast.makeText(this, "Không tìm thấy ứng dụng TikTok trên máy!", Toast.LENGTH_SHORT).show()
+            false
         }
     }
 }
