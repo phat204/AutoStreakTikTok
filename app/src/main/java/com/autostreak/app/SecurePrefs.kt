@@ -12,12 +12,35 @@ object SecurePrefs {
     const val TIER_VIP = 2
     private const val KEY_LICENSE_TIER = "license_tier"
 
+    private const val KEY_VIP_EXPIRE_MILLIS = "vip_expire_millis"
+    private const val KEY_LAST_SEEN_MILLIS = "last_seen_millis"
+
     fun setLicenseTier(context: Context, tier: Int) {
         prefs(context).edit().putInt(KEY_LICENSE_TIER, tier).apply()
     }
 
     fun getLicenseTier(context: Context): Int {
         return prefs(context).getInt(KEY_LICENSE_TIER, TIER_FREE)
+    }
+
+    fun setVipExpiryMillis(context: Context, expireMillis: Long) {
+        prefs(context).edit().putLong(KEY_VIP_EXPIRE_MILLIS, expireMillis).apply()
+    }
+
+    fun getVipExpiryMillis(context: Context): Long {
+        return prefs(context).getLong(KEY_VIP_EXPIRE_MILLIS, 0L)
+    }
+
+    fun clearVipExpiry(context: Context) {
+        prefs(context).edit().remove(KEY_VIP_EXPIRE_MILLIS).apply()
+    }
+
+    fun updateLastSeenMillis(context: Context, millis: Long) {
+        prefs(context).edit().putLong(KEY_LAST_SEEN_MILLIS, millis).apply()
+    }
+
+    fun getLastSeenMillis(context: Context): Long {
+        return prefs(context).getLong(KEY_LAST_SEEN_MILLIS, 0L)
     }
 
     private const val SECURE_FILE = "autostreak_commercial_vault"
