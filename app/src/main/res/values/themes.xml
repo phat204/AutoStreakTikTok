@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AutoStreak.Luxury" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/lux_gold</item>
+        <item name="colorOnPrimary">#111827</item>
+        <item name="colorSecondary">@color/lux_cyan</item>
+        <item name="android:colorBackground">@color/lux_bg</item>
+        <item name="android:windowBackground">@color/lux_bg</item>
+        <item name="android:statusBarColor">@color/lux_bg</item>
+        <item name="android:navigationBarColor">@color/lux_bg</item>
+        <item name="android:textColor">@color/lux_text_primary</item>
+        <item name="android:textColorSecondary">@color/lux_text_secondary</item>
+    </style>
+</resources>

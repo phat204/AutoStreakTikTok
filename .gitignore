@@ -1,0 +1,57 @@
+# --- File công cụ / script / khóa riêng không đẩy lên Git ---
+tmp_fix_hashes.py
+tao_key.py
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+key.properties
+secrets.env
+.env
+.env.*
+
+# --- File APK / AAB / file nén sinh ra khi build ---
+*.apk
+*.aab
+*.apks
+*.zip
+*.tar
+*.tar.gz
+*.7z
+*.rar
+
+# --- File tạm, log, cache cá nhân ---
+*.log
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# --- Android & Gradle ---
+.gradle/
+build/
+app/build/
+local.properties
+.cxx/
+captures/
+*.hprof
+
+# --- IDE / Editor ---
+.idea/
+.vscode/
+*.iml
+*.orig
+*.rej
+
+# --- Hệ điều hành ---
+.DS_Store
+Thumbs.db
+Desktop.ini
