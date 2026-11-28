@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -46,3 +48,46 @@ jobs:
         with:
           name: AutoStreak-Release-APK
           path: app/build/outputs/apk/release/*.apk
+
+      - name: Sync version.json and Publish GitHub Release
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          GRADLE_FILE="app/build.gradle.kts"
+          [ -f "$GRADLE_FILE" ] || GRADLE_FILE="app/build.gradle"
+
+          VERSION_CODE=$(grep -oE 'versionCode\s*=?\s*[0-9]+' "$GRADLE_FILE" | grep -oE '[0-9]+' | head -n 1)
+          VERSION_NAME=$(grep -oE 'versionName\s*=?\s*"[^"]+"' "$GRADLE_FILE" | sed -E 's/.*"([^"]+)".*/\1/' | head -n 1)
+          VERSION_CODE=${VERSION_CODE:-1}
+          VERSION_NAME=${VERSION_NAME:-"1.0.$VERSION_CODE"}
+
+          APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "Không tìm thấy APK release"
+            exit 1
+          fi
+          cp "$APK_PATH" ./app-release.apk
+
+          REPO="${{ github.repository }}"
+          APK_URL="https://github.com/${REPO}/releases/latest/download/app-release.apk"
+          COMMIT_MSG=$(git log -1 --pretty=%s | sed 's/"/\\"/g')
+
+          cat <<EOF > version.json
+          {
+            "latest_version_code": ${VERSION_CODE},
+            "latest_version_name": "${VERSION_NAME}",
+            "apk_url": "${APK_URL}",
+            "changelog": "${COMMIT_MSG}"
+          }
+          EOF
+
+          TAG_NAME="v${VERSION_NAME}-b${VERSION_CODE}"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" ./app-release.apk ./version.json --clobber
+          else
+            gh release create "$TAG_NAME" ./app-release.apk ./version.json \
+              --title "AutoStreak ${VERSION_NAME} (code ${VERSION_CODE})" \
+              --notes "Tự động xuất bản từ commit ${{ github.sha }}: ${COMMIT_MSG}"
+          fi
