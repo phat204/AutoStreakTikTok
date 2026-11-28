@@ -10,6 +10,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import java.util.Calendar
 
@@ -31,16 +32,76 @@ class AlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        if (!LicenseManager.isActivated(context)) return
+        // Đồng bộ trạng thái gói FREE / VIP ngầm trước khi chạy chuỗi
+        if (SecurePrefs.isVipActive(context)) {
+            SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_VIP)
+        } else {
+            SecurePrefs.setLicenseTier(context, SecurePrefs.TIER_FREE)
+        }
 
-        val enabledByPermission = StreakAccessibilityService.setAccessibilityEnabledIfPermitted(context, true)
-        val existingService = StreakAccessibilityService.instance
-        if (existingService != null) {
-            existingService.startAutoStreak()
-        } else if (enabledByPermission) {
-            Handler(Looper.getMainLooper()).postDelayed({
-                StreakAccessibilityService.instance?.startAutoStreak()
-            }, 1200)
+        val pendingResult = goAsync()
+        val wakeLock = acquireAlarmWakeLock(context)
+
+        val enabledByPermission =
+            StreakAccessibilityService.setAccessibilityEnabledIfPermitted(context, true)
+
+        val handler = Handler(Looper.getMainLooper())
+        var attempts = 0
+
+        fun cleanupAndFinish() {
+            releaseAlarmWakeLock(wakeLock)
+            try {
+                pendingResult.finish()
+            } catch (_: Exception) {
+            }
+        }
+
+        fun tryStartStreakService() {
+            val existingService = StreakAccessibilityService.instance
+            if (existingService != null) {
+                existingService.startAutoStreak()
+                handler.postDelayed({ cleanupAndFinish() }, 2500L)
+                return
+            }
+
+            attempts++
+            if (attempts <= 8) {
+                handler.postDelayed({ tryStartStreakService() }, 700L)
+            } else {
+                // Nếu chưa tự bật được do thiếu WRITE_SECURE_SETTINGS, mở app để người dùng/app xử lý
+                if (!enabledByPermission) {
+                    val openApp = Intent(context, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                    try {
+                        context.startActivity(openApp)
+                    } catch (_: Exception) {
+                    }
+                }
+                cleanupAndFinish()
+            }
+        }
+
+        handler.postDelayed({ tryStartStreakService() }, 800L)
+    }
+
+    private fun acquireAlarmWakeLock(context: Context): PowerManager.WakeLock? {
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AutoStreak:AlarmWakeLock").apply {
+                acquire(60 * 1000L)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun releaseAlarmWakeLock(wakeLock: PowerManager.WakeLock?) {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock.release()
+            }
+        } catch (_: Exception) {
         }
     }
 

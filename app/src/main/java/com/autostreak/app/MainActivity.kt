@@ -113,9 +113,26 @@ class MainActivity : AppCompatActivity() {
         renderFriendList()
         loadAdsIfNeeded()
 
+        intent?.getStringExtra("EXTRA_RUN_SUMMARY")?.takeIf { it.isNotBlank() }?.let {
+            tvLogSummary.text = it
+        }
+
         syncUserProfileToSupabase("open_app")
         syncVipStatusFromSupabase(silent = true)
         checkForAppUpdate()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        silentAutoSyncLicenseState()
+        renderFriendList()
+        loadAdsIfNeeded()
+
+        val summary = intent.getStringExtra("EXTRA_RUN_SUMMARY")
+        if (!summary.isNullOrBlank()) {
+            tvLogSummary.text = summary
+        }
     }
 
     override fun onResume() {
@@ -124,9 +141,11 @@ class MainActivity : AppCompatActivity() {
         renderFriendList()
         syncUserProfileToSupabase("resume_app")
         syncVipStatusFromSupabase(silent = true)
-        if (isAccessibilityEnabled()) {
+
+        if (intent?.getStringExtra("EXTRA_RUN_SUMMARY").isNullOrBlank()) {
+            val statusText = if (isAccessibilityEnabled()) "ĐÃ BẬT" else "TỰ ĐỘNG"
             val count = SecurePrefs.getStreakFriends(this).size
-            tvLogSummary.text = "Trợ năng: ĐÃ BẬT • Đang có $count người trong danh sách nuôi chuỗi."
+            tvLogSummary.text = "Trợ năng: $statusText • Đang có $count người trong danh sách nuôi chuỗi."
         }
     }
 
@@ -241,6 +260,43 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Tự động bật Trợ năng trước khi chạy nếu đã được cấp quyền (WRITE_SECURE_SETTINGS),
+     * hoặc mở hướng dẫn nếu chưa có quyền.
+     */
+    private fun ensureAccessibilityAndRun(attempt: Int = 0, action: (StreakAccessibilityService) -> Unit) {
+        val existing = StreakAccessibilityService.instance
+        if (existing != null && isAccessibilityEnabled()) {
+            action(existing)
+            return
+        }
+
+        val enabledOk = StreakAccessibilityService.setAccessibilityEnabledIfPermitted(this, true)
+        if (!enabledOk && !isAccessibilityEnabled()) {
+            showAccessibilityGuideDialog()
+            return
+        }
+
+        if (attempt >= 4) {
+            Toast.makeText(
+                this,
+                "Đang khởi động Trợ năng, hãy thử bấm lại sau 1 giây.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        tvLogSummary.text = "Đang tự động bật Trợ năng..."
+        mainHandler.postDelayed({
+            val svc = StreakAccessibilityService.instance
+            if (svc != null) {
+                action(svc)
+            } else {
+                ensureAccessibilityAndRun(attempt + 1, action)
+            }
+        }, 650L)
+    }
+
     private fun setupListeners() {
         tvDeviceId.setOnClickListener {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -261,54 +317,25 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnScanInbox.setOnClickListener {
-            if (!isAccessibilityEnabled()) {
-                showAccessibilityGuideDialog()
-                return@setOnClickListener
-            }
-            val service = StreakAccessibilityService.instance
-            if (service == null) {
-                Toast.makeText(
-                    this,
-                    "Dịch vụ Trợ năng chưa sẵn sàng, hãy tắt/bật lại Trợ năng cho AutoStreak.",
-                    Toast.LENGTH_LONG
-                ).show()
-                return@setOnClickListener
-            }
-
-            tvLogSummary.text = "Đang mở TikTok, tự chuyển sang Hộp thư và lấy danh sách..."
-            service.openTikTokAndScan { _ ->
-                runOnUiThread {
-                    renderFriendList()
-                    syncUserProfileToSupabase("friends_updated")
-                    val count = SecurePrefs.getStreakFriends(this).size
-                    tvLogSummary.text = "Đã quét xong hộp thư! Hiện có $count người trong danh sách."
+            ensureAccessibilityAndRun { service ->
+                tvLogSummary.text = "Đang mở TikTok, bấm Hộp thư 2 lần lên đầu trang và lọc tên..."
+                service.openTikTokAndScan { _ ->
+                    runOnUiThread {
+                        renderFriendList()
+                        syncUserProfileToSupabase("friends_updated")
+                        val count = SecurePrefs.getStreakFriends(this).size
+                        tvLogSummary.text = "Đã quét xong hộp thư ($count người) và tự tắt Trợ năng."
+                    }
                 }
             }
         }
 
         btnStartStreak.setOnClickListener {
-            if (!isAccessibilityEnabled()) {
-                showAccessibilityGuideDialog()
-                return@setOnClickListener
+            ensureAccessibilityAndRun { service ->
+                tvLogSummary.text = "Đang mở TikTok, lên đầu Hộp thư và rep từng người có chuỗi..."
+                syncUserProfileToSupabase("streak_run")
+                service.startAutoStreak()
             }
-            val friends = SecurePrefs.getStreakFriends(this)
-            if (friends.isEmpty()) {
-                Toast.makeText(this, "Danh sách trống! Bấm 'Quét hộp thư' hoặc '+ Thêm người' trước.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val service = StreakAccessibilityService.instance
-            if (service == null) {
-                Toast.makeText(
-                    this,
-                    "Dịch vụ Trợ năng chưa sẵn sàng, hãy tắt/bật lại Trợ năng cho AutoStreak.",
-                    Toast.LENGTH_LONG
-                ).show()
-                return@setOnClickListener
-            }
-
-            tvLogSummary.text = "Đang mở TikTok và chạy chuỗi cho ${friends.size} người..."
-            syncUserProfileToSupabase("streak_run")
-            service.startAutoStreak()
         }
 
         btnAddFriend.setOnClickListener {
@@ -434,8 +461,8 @@ class MainActivity : AppCompatActivity() {
             2. Khi hết hạn VIP 30 ngày thì sao?
             -> App tự động chuyển về gói FREE (vẫn dùng đầy đủ tính năng nuôi chuỗi, chỉ bật lại quảng cáo).
 
-            3. Làm sao để lấy danh sách người nuôi chuỗi từ TikTok?
-            -> Bật Trợ năng xong, bấm nút "Quét hộp thư". App sẽ tự mở TikTok, chuyển sang tab Hộp thư và lấy danh sách người trò chuyện về cho bạn.
+            3. Chạy nuôi chuỗi hoạt động thế nào?
+            -> Bấm "Chạy nuôi chuỗi": app tự bật Trợ năng, mở TikTok, bấm Hộp thư 2 lần lên đầu trang, rep từng người có hiển thị chuỗi đến hết danh sách rồi tự quay về app và tắt Trợ năng.
         """.trimIndent()
 
         AlertDialog.Builder(this)
