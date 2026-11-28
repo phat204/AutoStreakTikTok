@@ -43,6 +43,8 @@ local.properties
 .cxx/
 captures/
 *.hprof
+*.jks
+*.keystore
 
 # --- IDE / Editor ---
 .idea/
