@@ -23,8 +23,15 @@ class StreakAccessibilityService : AccessibilityService() {
         const val ID_CHAT_ROW = "$TIKTOK_PKG:id/w8_"
         const val ID_USER_NAME = "$TIKTOK_PKG:id/user_name"
 
-        private val TIME_REGEX = Regex("""^\d{1,2}:\d{2}$""")
-        private val RELATIVE_TIME_REGEX = Regex("""^\d+\s*[mhdwMHDW]$""")
+        private val TIME_HH_MM_REGEX = Regex("""^\d{1,2}:\d{2}$""")
+        private val WITHIN_24H_SHORT_REGEX = Regex(
+            """^([1-9]|[1-5]\d)\s*(m|phút)|^([1-9]|1\d|2[0-3])\s*(h|giờ)(\s*trước)?$""",
+            RegexOption.IGNORE_CASE
+        )
+        private val OVER_24H_SHORT_REGEX = Regex(
+            """^(\d+\s*(d|w|ngày|tuần|tháng|năm)(\s*trước)?|2[4-9]\s*(h|giờ)(\s*trước)?|\d{1,2}[/-]\d{1,2}([/-]\d{2,4})?)$""",
+            RegexOption.IGNORE_CASE
+        )
         private val STREAK_NUMBER_REGEX = Regex("""^\d{1,4}$""")
 
         private val INBOX_LABELS = listOf("Hộp thư", "Inbox", "Tin nhắn", "Messages")
@@ -69,13 +76,17 @@ class StreakAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
+
+    private var inboxSeekAttempts = 0
+    private val maxInboxSeekAttempts = 6
+
     private var scrollCount = 0
     private var lastVisibleNames = emptyList<String>()
     private var currentTargetName: String? = null
     private var stepState = State.IDLE
 
     private enum class State {
-        IDLE, OPEN_INBOX_FIRST, OPEN_INBOX_TOP, SCAN_AND_CLICK, TYPE_AND_SEND, GO_BACK
+        IDLE, SCAN_AND_CLICK, TYPE_AND_SEND, GO_BACK
     }
 
     override fun onServiceConnected() {
@@ -107,9 +118,6 @@ class StreakAccessibilityService : AccessibilityService() {
         return null
     }
 
-    /**
-     * Quay về màn hình chính của AutoStreak và tự động tắt Trợ năng
-     */
     private fun returnToAppAndAutoDisable(statusSummary: String? = null) {
         isRunning = false
         isScanning = false
@@ -117,7 +125,11 @@ class StreakAccessibilityService : AccessibilityService() {
         releaseWakeLock()
 
         val backIntent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
             if (statusSummary != null) {
                 putExtra("EXTRA_RUN_SUMMARY", statusSummary)
             }
@@ -135,7 +147,7 @@ class StreakAccessibilityService : AccessibilityService() {
                 } catch (_: Exception) {
                 }
             }
-        }, 600L)
+        }, 450L)
     }
 
     private fun acquireWakeLock() {
@@ -161,11 +173,46 @@ class StreakAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Bấm Hộp thư 2 lần để lên đầu trang -> Quét chính xác tên người dùng (không dính tin nhắn) -> Về app & tắt Trợ năng
+     * Thoát khỏi Live / khung chat / màn hình phụ nếu chưa thấy tab Hộp thư,
+     * sau đó bấm Hộp thư 2 lần để cuộn lên đầu trang.
+     */
+    private fun ensureOnInboxScreen(
+        onReady: () -> Unit,
+        onFailed: () -> Unit
+    ) {
+        if (!isRunning && !isScanning) {
+            onFailed()
+            return
+        }
+
+        if (clickInboxTab()) {
+            handler.postDelayed({
+                clickInboxTab()
+                handler.postDelayed({ onReady() }, 850L)
+            }, 750L)
+            return
+        }
+
+        if (inboxSeekAttempts >= maxInboxSeekAttempts) {
+            onFailed()
+            return
+        }
+
+        inboxSeekAttempts++
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        handler.postDelayed({
+            ensureOnInboxScreen(onReady, onFailed)
+        }, 650L)
+    }
+
+    /**
+     * Quét nhanh danh sách người đang có chuỗi (trong 24h):
+     * Thoát màn kẹt -> Bấm Hộp thư 2 lần lên đầu trang -> Quét tới hết hoặc gặp >24h -> Về app & tắt Trợ năng
      */
     fun openTikTokAndScan(onFinished: (List<String>) -> Unit) {
         if (isScanning || isRunning) return
         isScanning = true
+        inboxSeekAttempts = 0
         acquireWakeLock()
 
         val pkg = resolveTikTokPackage()
@@ -178,19 +225,23 @@ class StreakAccessibilityService : AccessibilityService() {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(intent)
 
-        // Lần 1: Chuyển sang tab Hộp thư
         handler.postDelayed({
-            clickInboxTab()
-            // Lần 2: Bấm lại tab Hộp thư để cuộn lên đầu trang
-            handler.postDelayed({
-                clickInboxTab()
-                handler.postDelayed({
-                    val names = scanInboxNamesWithScroll(maxSwipes = 5)
+            ensureOnInboxScreen(
+                onReady = {
+                    val names = fastScanStreakNamesUnder24h(maxSwipes = 40)
                     onFinished(names)
-                    returnToAppAndAutoDisable("Đã quét xong hộp thư: lấy được ${names.size} người (đã lọc tin nhắn).")
-                }, 1500L)
-            }, 1200L)
-        }, 2200L)
+                    returnToAppAndAutoDisable(
+                        "Quét nhanh xong: tìm thấy ${names.size} người có chuỗi (trong 24h)."
+                    )
+                },
+                onFailed = {
+                    onFinished(emptyList())
+                    returnToAppAndAutoDisable(
+                        "Không tìm thấy nút Hộp thư sau khi thoát màn hình hiện tại."
+                    )
+                }
+            )
+        }, 1600L)
     }
 
     private fun clickInboxTab(): Boolean {
@@ -198,7 +249,6 @@ class StreakAccessibilityService : AccessibilityService() {
         val metrics = resources.displayMetrics
         val bottomBarTopY = (metrics.heightPixels * 0.85f).toInt()
 
-        // Ưu tiên tìm nút Hộp thư nằm ở thanh điều hướng phía dưới cùng màn hình
         for (label in INBOX_LABELS) {
             val candidates = findAllByDescOrText(root, label)
             val bottomNode = candidates.firstOrNull { node ->
@@ -215,61 +265,99 @@ class StreakAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun scanInboxNamesWithScroll(maxSwipes: Int): List<String> {
-        val collected = linkedSetOf<String>()
-        var previousSnapshot = emptyList<String>()
+    private fun fastScanStreakNamesUnder24h(maxSwipes: Int): List<String> {
+        val streakOnlyNames = linkedSetOf<String>()
+        var previousRowSnapshot = emptyList<String>()
 
         for (step in 0..maxSwipes) {
-            val currentBatch = collectCleanChatRowNames()
-            collected.addAll(currentBatch)
+            val root = rootInActiveWindow ?: break
+            val rows = getChatRows(root)
+            val currentRowSnapshot = mutableListOf<String>()
+            var hitOver24h = false
 
-            if (step == maxSwipes || (currentBatch.isNotEmpty() && currentBatch == previousSnapshot)) {
-                break
-            }
-            previousSnapshot = currentBatch
-            swipeUp()
-            Thread.sleep(950L)
-        }
+            for (row in rows) {
+                val name = extractUserNameFromRow(row) ?: continue
+                currentRowSnapshot.add(name)
 
-        val finalList = collected.toList()
-        if (finalList.isNotEmpty()) {
-            SecurePrefs.saveScannedNames(this, finalList)
-            val currentFriends = SecurePrefs.getStreakFriends(this)
-            var added = false
-            for (rawEntry in finalList) {
-                val cleanName = rawEntry.removeSuffix(" [Có chuỗi]").trim()
-                if (cleanName.isNotEmpty() && currentFriends.none { it.equals(cleanName, ignoreCase = true) }) {
-                    currentFriends.add(cleanName)
-                    added = true
+                if (isRowOver24Hours(row)) {
+                    hitOver24h = true
+                    break
+                }
+
+                if (hasStreakBadge(row)) {
+                    streakOnlyNames.add(name)
                 }
             }
-            if (added) {
-                SecurePrefs.saveStreakFriends(this, currentFriends)
+
+            if (hitOver24h) break
+            if (step == maxSwipes || (currentRowSnapshot.isNotEmpty() && currentRowSnapshot == previousRowSnapshot)) {
+                break
             }
+
+            previousRowSnapshot = currentRowSnapshot
+            swipeUpFast()
+            Thread.sleep(480L)
+        }
+
+        val finalList = streakOnlyNames.toList()
+        SecurePrefs.saveScannedNames(this, finalList)
+        val currentFriends = SecurePrefs.getStreakFriends(this)
+        var added = false
+        for (name in finalList) {
+            if (currentFriends.none { it.equals(name, ignoreCase = true) }) {
+                currentFriends.add(name)
+                added = true
+            }
+        }
+        if (added) {
+            SecurePrefs.saveStreakFriends(this, currentFriends)
         }
         return finalList
     }
 
-    /**
-     * Chỉ lấy tên tài khoản từ từng hàng hội thoại (Chat Row), tuyệt đối không hút nhầm tin nhắn xem trước
-     */
-    private fun collectCleanChatRowNames(): List<String> {
-        val root = rootInActiveWindow ?: return emptyList()
-        val result = linkedSetOf<String>()
+    private fun isRowOver24Hours(row: AccessibilityNodeInfo): Boolean {
+        var over24h = false
 
-        val rows = getChatRows(root)
-        for (row in rows) {
-            val name = extractUserNameFromRow(row) ?: continue
-            if (!isLikelyUserName(name)) continue
-            val entry = if (hasStreakBadge(row)) "$name [Có chuỗi]" else name
-            result.add(entry)
+        fun inspect(node: AccessibilityNodeInfo?) {
+            if (node == null || over24h) return
+            val rid = node.viewIdResourceName.orEmpty()
+            if (rid != ID_USER_NAME) {
+                val raw = node.text?.toString()?.replace("\u200e", "")?.trim().orEmpty()
+                if (raw.isNotEmpty() && isOver24hTimestamp(raw)) {
+                    over24h = true
+                    return
+                }
+            }
+            for (i in 0 until node.childCount) {
+                inspect(node.getChild(i))
+            }
         }
-        return result.toList()
+
+        inspect(row)
+        return over24h
     }
 
-    /**
-     * Lấy danh sách các node hàng chat: ưu tiên ID_CHAT_ROW, nếu TikTok đổi ID thì lấy các hàng clickable nằm trong danh sách giữa màn hình
-     */
+    private fun isOver24hTimestamp(rawText: String): Boolean {
+        val cleaned = rawText.trimStart('·', '•', '-', ' ').trim()
+        if (cleaned.isEmpty()) return false
+
+        if (TIME_HH_MM_REGEX.matches(cleaned) || WITHIN_24H_SHORT_REGEX.matches(cleaned)) {
+            return false
+        }
+
+        val lower = cleaned.lowercase()
+        if (lower == "hôm qua" || lower == "yesterday") return true
+        if (OVER_24H_SHORT_REGEX.matches(cleaned)) return true
+
+        val dayKeywords = listOf(
+            "ngày trước", "tuần trước", "tháng trước", "năm trước",
+            "days ago", "day ago", "weeks ago", "week ago", "months ago",
+            "thứ hai", "thứ ba", "thứ tư", "thứ năm", "thứ sáu", "thứ bảy", "chủ nhật",
+            "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"
+        )
+        return dayKeywords.any { lower == it || lower.endsWith(it) }
+    }
+
     private fun getChatRows(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
         val byId = root.findAccessibilityNodeInfosByViewId(ID_CHAT_ROW)
         if (!byId.isNullOrEmpty()) return byId
@@ -302,10 +390,6 @@ class StreakAccessibilityService : AccessibilityService() {
         return fallbackRows
     }
 
-    /**
-     * Trích xuất tên người dùng trong 1 hàng hội thoại:
-     * Ưu tiên ID_USER_NAME; nếu không có thì lấy TextView đầu tiên (nằm phía trên cùng trong hàng) vì tên luôn nằm trên dòng tin nhắn xem trước
-     */
     private fun extractUserNameFromRow(row: AccessibilityNodeInfo): String? {
         val byId = row.findAccessibilityNodeInfosByViewId(ID_USER_NAME)
         val idText = byId.firstOrNull()?.text?.toString()?.replace("\u200e", "")?.trim()
@@ -329,7 +413,6 @@ class StreakAccessibilityService : AccessibilityService() {
         }
 
         collectTexts(row)
-        // Sắp xếp theo tọa độ Y từ trên xuống dưới -> dòng đầu tiên là tên người dùng, dòng dưới mới là tin nhắn
         val sorted = textCandidates.sortedBy { it.first }
         for ((_, candidate) in sorted) {
             if (isLikelyUserName(candidate)) {
@@ -342,8 +425,8 @@ class StreakAccessibilityService : AccessibilityService() {
     private fun isLikelyUserName(text: String): Boolean {
         if (text.length !in 2..30) return false
         if (text.all { it.isDigit() }) return false
-        if (TIME_REGEX.matches(text)) return false
-        if (RELATIVE_TIME_REGEX.matches(text)) return false
+        if (TIME_HH_MM_REGEX.matches(text)) return false
+        if (WITHIN_24H_SHORT_REGEX.matches(text) || OVER_24H_SHORT_REGEX.matches(text)) return false
 
         val lower = text.lowercase()
         val exactBlocked = setOf(
@@ -373,15 +456,18 @@ class StreakAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Bắt đầu chạy chuỗi: Mở TikTok -> Bấm Hộp thư 2 lần lên đầu trang -> Rep từng người có hiển thị chuỗi -> Kéo đến hết -> Về app & tắt Trợ năng
+     * Chạy nuôi chuỗi tự động:
+     * Mở TikTok -> Thoát màn kẹt nếu có -> Bấm Hộp thư 2 lần lên đầu trang ->
+     * Rep từng người có chuỗi -> Dừng khi hết hoặc gặp >24h -> Về app & tắt Trợ năng
      */
     fun startAutoStreak() {
         if (isRunning || isScanning) return
         isRunning = true
-        acquireWakeLock()
+        inboxSeekAttempts = 0
         scrollCount = 0
         lastVisibleNames = emptyList()
-        stepState = State.OPEN_INBOX_FIRST
+        stepState = State.SCAN_AND_CLICK
+        acquireWakeLock()
 
         val pkg = resolveTikTokPackage()
         val intent = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
@@ -393,7 +479,16 @@ class StreakAccessibilityService : AccessibilityService() {
             return
         }
 
-        handler.postDelayed({ runNextStep() }, 2300L)
+        handler.postDelayed({
+            ensureOnInboxScreen(
+                onReady = { runNextStep() },
+                onFailed = {
+                    returnToAppAndAutoDisable(
+                        "Không tìm thấy nút Hộp thư sau khi thoát màn hình hiện tại."
+                    )
+                }
+            )
+        }, 1600L)
     }
 
     private fun runNextStep() {
@@ -403,26 +498,11 @@ class StreakAccessibilityService : AccessibilityService() {
         }
         val root = rootInActiveWindow
         if (root == null) {
-            handler.postDelayed({ runNextStep() }, 600L)
+            handler.postDelayed({ runNextStep() }, 450L)
             return
         }
 
         when (stepState) {
-            // Bước 1: Bấm vào Hộp thư lần 1 để mở tab Hộp thư
-            State.OPEN_INBOX_FIRST -> {
-                clickInboxTab()
-                stepState = State.OPEN_INBOX_TOP
-                handler.postDelayed({ runNextStep() }, 1300L)
-            }
-
-            // Bước 2: Bấm vào Hộp thư phát nữa để cuộn lên đầu trang
-            State.OPEN_INBOX_TOP -> {
-                clickInboxTab()
-                stepState = State.SCAN_AND_CLICK
-                handler.postDelayed({ runNextStep() }, 1400L)
-            }
-
-            // Bước 3: Rep từng người có hiển thị chuỗi & kéo đến hết danh sách
             State.SCAN_AND_CLICK -> {
                 val rows = getChatRows(root)
                 val sentToday = SecurePrefs.getSentToday(this)
@@ -431,14 +511,20 @@ class StreakAccessibilityService : AccessibilityService() {
                 val visibleNames = mutableListOf<String>()
                 var targetNode: AccessibilityNodeInfo? = null
                 var targetName: String? = null
+                var hitOver24h = false
 
                 for (row in rows) {
                     val name = extractUserNameFromRow(row) ?: continue
                     visibleNames.add(name)
+
+                    if (isRowOver24Hours(row)) {
+                        hitOver24h = true
+                        break
+                    }
+
                     if (targetNode != null) continue
                     if (name in sentToday || name in blacklist) continue
 
-                    // Chỉ rep những người có hiển thị chuỗi (số ngày chuỗi / badge chuỗi)
                     if (hasStreakBadge(row)) {
                         targetNode = row
                         targetName = name
@@ -449,22 +535,24 @@ class StreakAccessibilityService : AccessibilityService() {
                     currentTargetName = targetName
                     clickClickableAncestorOrSelf(targetNode)
                     stepState = State.TYPE_AND_SEND
-                    handler.postDelayed({ runNextStep() }, 1300L)
+                    handler.postDelayed({ runNextStep() }, 950L)
+                } else if (
+                    hitOver24h ||
+                    (visibleNames.isNotEmpty() && visibleNames == lastVisibleNames) ||
+                    scrollCount >= 40
+                ) {
+                    val totalSent = SecurePrefs.getSentToday(this).size
+                    returnToAppAndAutoDisable(
+                        "Hoàn tất chạy chuỗi (trong 24h)! Đã gửi hôm nay: $totalSent người."
+                    )
                 } else {
-                    // Nếu danh sách hiển thị không đổi (đã kéo đến đáy) hoặc quá 20 lần cuộn -> Kết thúc
-                    if (visibleNames.isNotEmpty() && visibleNames == lastVisibleNames || scrollCount >= 20) {
-                        val totalSent = SecurePrefs.getSentToday(this).size
-                        returnToAppAndAutoDisable("Hoàn tất chạy chuỗi! Đã gửi hôm nay: $totalSent người. Đã tắt Trợ năng.")
-                    } else {
-                        lastVisibleNames = visibleNames
-                        scrollCount++
-                        swipeUp()
-                        handler.postDelayed({ runNextStep() }, 1000L)
-                    }
+                    lastVisibleNames = visibleNames
+                    scrollCount++
+                    swipeUpFast()
+                    handler.postDelayed({ runNextStep() }, 550L)
                 }
             }
 
-            // Bước 4: Nhập tin nhắn và bấm Gửi
             State.TYPE_AND_SEND -> {
                 val editBox = findByClassName(root, "android.widget.EditText")
                 if (editBox != null) {
@@ -485,24 +573,23 @@ class StreakAccessibilityService : AccessibilityService() {
                             clickClickableAncestorOrSelf(sendBtn)
                             currentTargetName?.let { SecurePrefs.markSentToday(this, it) }
                         }
-                        val randomDelay = (2200L..3800L).random()
+                        val randomDelay = (1400L..2300L).random()
                         stepState = State.GO_BACK
                         handler.postDelayed({ runNextStep() }, randomDelay)
-                    }, 450L)
+                    }, 350L)
                 } else {
                     stepState = State.GO_BACK
-                    handler.postDelayed({ runNextStep() }, 450L)
+                    handler.postDelayed({ runNextStep() }, 350L)
                 }
             }
 
-            // Bước 5: Quay lại danh sách Hộp thư để tiếp tục người tiếp theo
             State.GO_BACK -> {
                 if (getChatRows(root).isNotEmpty()) {
                     stepState = State.SCAN_AND_CLICK
-                    handler.postDelayed({ runNextStep() }, 450L)
+                    handler.postDelayed({ runNextStep() }, 350L)
                 } else {
                     performGlobalAction(GLOBAL_ACTION_BACK)
-                    handler.postDelayed({ runNextStep() }, 650L)
+                    handler.postDelayed({ runNextStep() }, 450L)
                 }
             }
 
@@ -512,15 +599,11 @@ class StreakAccessibilityService : AccessibilityService() {
         }
     }
 
-    /**
-     * Nhận diện hàng chat có hiển thị chuỗi (số ngày chuỗi 1..9999 hoặc mô tả chuỗi/streak)
-     */
     private fun hasStreakBadge(node: AccessibilityNodeInfo): Boolean {
         val rid = node.viewIdResourceName.orEmpty()
         val txt = node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
 
-        // Số ngày chuỗi thường là TextView ngắn chỉ chứa chữ số (VD: 3, 15, 120) và không phải thời gian hh:mm
         if (txt.isNotEmpty() && STREAK_NUMBER_REGEX.matches(txt) && rid != ID_USER_NAME) {
             val num = txt.toIntOrNull() ?: 0
             if (num >= 1) return true
@@ -603,21 +686,21 @@ class StreakAccessibilityService : AccessibilityService() {
             val cy = rect.exactCenterY().coerceAtLeast(0f)
             val path = Path().apply { moveTo(cx, cy) }
             val gesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
+                .addStroke(GestureDescription.StrokeDescription(path, 0, 40))
                 .build()
             dispatchGesture(gesture, null, null)
         }
     }
 
-    private fun swipeUp() {
+    private fun swipeUpFast() {
         val metrics = resources.displayMetrics
         val x = metrics.widthPixels / 2f
         val path = Path().apply {
-            moveTo(x, metrics.heightPixels * 0.78f)
-            lineTo(x, metrics.heightPixels * 0.25f)
+            moveTo(x, metrics.heightPixels * 0.80f)
+            lineTo(x, metrics.heightPixels * 0.22f)
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 280))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 180))
             .build()
         dispatchGesture(gesture, null, null)
     }
